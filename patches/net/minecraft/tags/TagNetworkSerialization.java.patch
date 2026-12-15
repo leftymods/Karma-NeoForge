@@ -1,0 +1,20 @@
+--- a/net/minecraft/tags/TagNetworkSerialization.java
++++ b/net/minecraft/tags/TagNetworkSerialization.java
+@@ -56,8 +_,15 @@
+     ) {
+         p_203955_.tags.forEach((p_248278_, p_248279_) -> {
+             TagKey<T> tagkey = TagKey.create(p_203953_, p_248278_);
+-            List<Holder<T>> list = p_248279_.intStream().mapToObj(p_203954_::getHolder).flatMap(Optional::stream).collect(Collectors.toUnmodifiableList());
+-            p_203956_.accept(tagkey, list);
++            int count = p_248279_.size();
++            java.util.ArrayList<Holder<T>> list = new java.util.ArrayList<>(count);
++            for (int idx = 0; idx < count; idx++) {
++                Optional<Holder.Reference<T>> holder = p_203954_.getHolder(p_248279_.getInt(idx));
++                if (holder.isPresent()) {
++                    list.add(holder.get());
++                }
++            }
++            p_203956_.accept(tagkey, List.copyOf(list));
+         });
+     }
+ 

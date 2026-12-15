@@ -42,7 +42,21 @@
              ChunkPos chunkpos = new ChunkPos(serverchunkcache.randomState().sampler().findSpawnPosition());
              int i = serverchunkcache.getGenerator().getSpawnHeight(p_177897_);
              if (i < p_177897_.getMinBuildHeight()) {
-@@ -513,6 +_,7 @@
+@@ -496,11 +_,11 @@
+         int j = i > 0 ? Mth.square(ChunkProgressListener.calculateDiameter(i)) : 0;
+ 
+         while (serverchunkcache.getTickingGenerated() < j) {
+-            this.nextTickTimeNanos = Util.getNanos() + PREPARE_LEVELS_DEFAULT_DELAY_NANOS;
++            this.nextTickTimeNanos = Util.getNanos() + 5L * TimeUtil.NANOSECONDS_PER_MILLISECOND;
+             this.waitUntilNextTick();
+         }
+ 
+-        this.nextTickTimeNanos = Util.getNanos() + PREPARE_LEVELS_DEFAULT_DELAY_NANOS;
++        this.nextTickTimeNanos = Util.getNanos();
+         this.waitUntilNextTick();
+ 
+         for (ServerLevel serverlevel1 : this.levels.values()) {
+@@ -513,10 +_,11 @@
                      ChunkPos chunkpos = new ChunkPos(k);
                      serverlevel1.getChunkSource().updateChunkForced(chunkpos, true);
                  }
@@ -50,6 +64,11 @@
              }
          }
  
+-        this.nextTickTimeNanos = Util.getNanos() + PREPARE_LEVELS_DEFAULT_DELAY_NANOS;
++        this.nextTickTimeNanos = Util.getNanos();
+         this.waitUntilNextTick();
+         p_129941_.stop();
+         this.updateMobSpawningFlags();
 @@ -620,6 +_,7 @@
          for (ServerLevel serverlevel2 : this.getAllLevels()) {
              if (serverlevel2 != null) {
@@ -70,6 +89,18 @@
  
              while (this.running) {
                  long i;
+@@ -700,7 +_,10 @@
+                 this.tickServer(flag ? () -> false : this::haveTime);
+                 this.profiler.popPush("nextTickWait");
+                 this.mayHaveDelayedTasks = true;
+-                this.delayedTasksMaxNextTickTimeNanos = Math.max(Util.getNanos() + i, this.nextTickTimeNanos);
++                long nowAfterTick = Util.getNanos();
++                this.delayedTasksMaxNextTickTimeNanos = nowAfterTick < this.nextTickTimeNanos
++                    ? this.nextTickTimeNanos
++                    : nowAfterTick + 2L * TimeUtil.NANOSECONDS_PER_MILLISECOND;
+                 this.startMeasuringTaskExecutionTime();
+                 this.waitUntilNextTick();
+                 this.finishMeasuringTaskExecutionTime();
 @@ -714,6 +_,8 @@
                  this.isReady = true;
                  JvmProfiler.INSTANCE.onServerTick(this.smoothedTickTimeMillis);
@@ -95,9 +126,27 @@
                  this.onServerExit();
              }
          }
-@@ -901,11 +_,13 @@
+@@ -898,14 +_,31 @@
+         return false;
+     }
+ 
++    private long currentTickStartNanos;
++
++    public long getCurrentTickStartNanos() {
++        return this.currentTickStartNanos;
++    }
++
++    public boolean isTickOverBudget(long budgetNanos) {
++        return this.currentTickStartNanos != 0L && (Util.getNanos() - this.currentTickStartNanos) >= budgetNanos;
++    }
++
++    public boolean isServerOverloaded() {
++        return this.smoothedTickTimeMillis > 42.0F;
++    }
++
      public void tickServer(BooleanSupplier p_129871_) {
          long i = Util.getNanos();
++        this.currentTickStartNanos = i;
          this.tickCount++;
 +        net.neoforged.neoforge.event.EventHooks.fireServerTickPre(p_129871_, this);
          this.tickRateManager.tick();

@@ -44,15 +44,34 @@
  
              for (ChunkHolder chunkholder : this.chunkMap.getChunks()) {
                  LevelChunk levelchunk = chunkholder.getTickingChunk();
-@@ -356,7 +_,7 @@
+@@ -353,16 +_,24 @@
+                 int k = this.level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING);
+                 boolean flag = this.level.getLevelData().getGameTime() % 400L == 0L;
+ 
++                boolean serverOverloaded = this.level.getServer().isTickOverBudget(36_000_000L) || this.level.getServer().isServerOverloaded();
++                boolean allowSpawningThisTick = !serverOverloaded || (this.level.getGameTime() & 1L) == 0L;
++                boolean skipRandomTicks = serverOverloaded && this.level.getServer().isTickOverBudget(40_000_000L);
++                int chunkIter = 0;
                  for (ServerChunkCache.ChunkAndHolder serverchunkcache$chunkandholder : list) {
++                    if (!skipRandomTicks && (chunkIter++ & 31) == 31 && this.level.getServer().isTickOverBudget(40_000_000L)) {
++                        skipRandomTicks = true;
++                        allowSpawningThisTick = false;
++                    }
                      LevelChunk levelchunk1 = serverchunkcache$chunkandholder.chunk;
                      ChunkPos chunkpos = levelchunk1.getPos();
 -                    if (this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos)) {
 +                    if ((this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos)) || this.distanceManager.shouldForceTicks(chunkpos.toLong())) {
                          levelchunk1.incrementInhabitedTime(j);
-                         if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)) {
+-                        if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)) {
++                        if (allowSpawningThisTick && flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)) {
                              NaturalSpawner.spawnForChunk(this.level, levelchunk1, naturalspawner$spawnstate, this.spawnFriendlies, this.spawnEnemies, flag);
+                         }
+ 
+-                        if (this.level.shouldTickBlocksAt(chunkpos.toLong())) {
++                        if (!skipRandomTicks && this.level.shouldTickBlocksAt(chunkpos.toLong())) {
+                             this.level.tickChunk(levelchunk1, k);
+                         }
+                     }
 @@ -375,7 +_,11 @@
              }
  

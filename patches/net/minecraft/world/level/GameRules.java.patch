@@ -1,0 +1,63 @@
+--- a/net/minecraft/world/level/GameRules.java
++++ b/net/minecraft/world/level/GameRules.java
+@@ -202,7 +_,9 @@
+             serverlevel.setDefaultSpawnPos(serverlevel.getSharedSpawnPos(), serverlevel.getSharedSpawnAngle());
+         })
+     );
++    private static final java.util.concurrent.atomic.AtomicInteger NEXT_FAST_INDEX = new java.util.concurrent.atomic.AtomicInteger();
+     private final Map<GameRules.Key<?>, GameRules.Value<?>> rules;
++    private final GameRules.Value<?>[] fastRules;
+ 
+     public static <T extends GameRules.Value<T>> GameRules.Key<T> register(String p_46190_, GameRules.Category p_46191_, GameRules.Type<T> p_46192_) {
+         GameRules.Key<T> key = new GameRules.Key<>(p_46190_, p_46191_);
+@@ -210,6 +_,7 @@
+         if (type != null) {
+             throw new IllegalStateException("Duplicate game rule registration for " + p_46190_);
+         } else {
++            key.fastIndex = NEXT_FAST_INDEX.getAndIncrement();
+             return key;
+         }
+     }
+@@ -221,13 +_,34 @@
+ 
+     public GameRules() {
+         this.rules = GAME_RULE_TYPES.entrySet().stream().collect(ImmutableMap.toImmutableMap(Entry::getKey, p_46210_ -> p_46210_.getValue().createRule()));
++        this.fastRules = buildFastRules(this.rules);
+     }
+ 
+     private GameRules(Map<GameRules.Key<?>, GameRules.Value<?>> p_46162_) {
+         this.rules = p_46162_;
++        this.fastRules = buildFastRules(p_46162_);
++    }
++
++    private static GameRules.Value<?>[] buildFastRules(Map<GameRules.Key<?>, GameRules.Value<?>> map) {
++        int maxIdx = NEXT_FAST_INDEX.get();
++        GameRules.Value<?>[] arr = new GameRules.Value<?>[maxIdx];
++        for (Entry<GameRules.Key<?>, GameRules.Value<?>> entry : map.entrySet()) {
++            int idx = entry.getKey().fastIndex;
++            if (idx >= 0 && idx < arr.length) {
++                arr[idx] = entry.getValue();
++            }
++        }
++        return arr;
+     }
+ 
+     public <T extends GameRules.Value<T>> T getRule(GameRules.Key<T> p_46171_) {
++        int idx = p_46171_.fastIndex;
++        if (idx >= 0 && idx < this.fastRules.length) {
++            GameRules.Value<?> val = this.fastRules[idx];
++            if (val != null) {
++                return (T)val;
++            }
++        }
+         return (T)this.rules.get(p_46171_);
+     }
+ 
+@@ -464,6 +_,7 @@
+     public static final class Key<T extends GameRules.Value<T>> {
+         final String id;
+         private final GameRules.Category category;
++        int fastIndex = -1;
+ 
+         public Key(String p_46326_, GameRules.Category p_46327_) {
+             this.id = p_46326_;

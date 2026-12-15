@@ -38,6 +38,21 @@
              }
  
              this.wakeUpAllPlayers();
+@@ -359,10 +_,12 @@
+         profilerfiller.popPush("tickPending");
+         if (!this.isDebug() && flag) {
+             long k = this.getGameTime();
++            long tickStartNanos = this.server.getCurrentTickStartNanos();
++            long pendingDeadline = tickStartNanos > 0L ? tickStartNanos + 34_000_000L : 0L;
+             profilerfiller.push("blockTicks");
+-            this.blockTicks.tick(k, 65536, this::tickBlock);
++            this.blockTicks.tick(k, 65536, this::tickBlock, pendingDeadline);
+             profilerfiller.popPush("fluidTicks");
+-            this.fluidTicks.tick(k, 65536, this::tickFluid);
++            this.fluidTicks.tick(k, 65536, this::tickFluid, pendingDeadline);
+             profilerfiller.pop();
+         }
+ 
 @@ -380,7 +_,7 @@
  
          this.handlingTick = false;
@@ -52,12 +67,51 @@
  
                              profilerfiller.push("tick");
 -                            this.guardEntityTick(this::tickNonPassenger, p_308566_);
-+                            if (!p_308566_.isRemoved() && !(p_308566_ instanceof net.neoforged.neoforge.entity.PartEntity)) {
++                            if (!p_308566_.isRemoved() && !(p_308566_ instanceof net.neoforged.neoforge.entity.PartEntity) && !this.shouldDeferDistantEntity(p_308566_)) {
 +                                this.guardEntityTick(this::tickNonPassenger, p_308566_);
 +                            }
                              profilerfiller.pop();
                          }
                      }
+@@ -427,6 +_,38 @@
+         profilerfiller.pop();
+     }
+ 
++    private boolean shouldDeferDistantEntity(Entity entity) {
++        if (!this.server.isTickOverBudget(42_000_000L)) {
++            return false;
++        }
++        if (((entity.getId() + this.getGameTime()) & 1L) != 0L) {
++            return false;
++        }
++        if (entity instanceof Player
++            || entity instanceof net.minecraft.world.entity.projectile.Projectile
++            || entity instanceof net.minecraft.world.entity.npc.AbstractVillager
++            || entity.isVehicle()
++            || entity.isPassenger()
++            || entity.hasCustomName()
++            || !entity.canChangeDimensions(this, this)) {
++            return false;
++        }
++        if (!(entity instanceof LivingEntity) && !(entity instanceof net.minecraft.world.entity.item.ItemEntity)) {
++            return false;
++        }
++        double ex = entity.getX();
++        double ez = entity.getZ();
++        for (int idx = 0, count = this.players.size(); idx < count; idx++) {
++            ServerPlayer player = this.players.get(idx);
++            double dx = player.getX() - ex;
++            double dz = player.getZ() - ez;
++            if (dx * dx + dz * dz < 2304.0) { // 48 blocks
++                return false;
++            }
++        }
++        return true;
++    }
++
+     @Override
+     public boolean shouldTickBlocksAt(long p_184059_) {
+         return this.chunkSource.chunkMap.getDistanceManager().inBlockTickingRange(p_184059_);
 @@ -438,7 +_,7 @@
              this.serverLevelData.setGameTime(i);
              this.serverLevelData.getScheduledEvents().tick(this.server, i);

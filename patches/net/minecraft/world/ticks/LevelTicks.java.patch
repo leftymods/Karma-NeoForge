@@ -1,0 +1,54 @@
+--- a/net/minecraft/world/ticks/LevelTicks.java
++++ b/net/minecraft/world/ticks/LevelTicks.java
+@@ -82,12 +_,16 @@
+     }
+ 
+     public void tick(long p_193226_, int p_193227_, BiConsumer<BlockPos, T> p_193228_) {
++        this.tick(p_193226_, p_193227_, p_193228_, 0L);
++    }
++
++    public void tick(long p_193226_, int p_193227_, BiConsumer<BlockPos, T> p_193228_, long deadlineNanos) {
+         ProfilerFiller profilerfiller = this.profiler.get();
+         profilerfiller.push("collect");
+         this.collectTicks(p_193226_, p_193227_, profilerfiller);
+         profilerfiller.popPush("run");
+         profilerfiller.incrementCounter("ticksToRun", this.toRunThisTick.size());
+-        this.runCollectedTicks(p_193228_);
++        this.runCollectedTicks(p_193228_, deadlineNanos);
+         profilerfiller.popPush("cleanup");
+         this.cleanupAfterTick();
+         profilerfiller.pop();
+@@ -181,7 +_,25 @@
+     }
+ 
+     private void runCollectedTicks(BiConsumer<BlockPos, T> p_193273_) {
++        this.runCollectedTicks(p_193273_, 0L);
++    }
++
++    private void runCollectedTicks(BiConsumer<BlockPos, T> p_193273_, long deadlineNanos) {
++        int executed = 0;
+         while (!this.toRunThisTick.isEmpty()) {
++            if (deadlineNanos > 0L && (executed & 63) == 63 && executed >= 128 && Util.getNanos() >= deadlineNanos) {
++                while (!this.toRunThisTick.isEmpty()) {
++                    ScheduledTick<T> deferred = this.toRunThisTick.poll();
++                    if (!this.toRunThisTickSet.isEmpty()) {
++                        this.toRunThisTickSet.remove(deferred);
++                    }
++                    LevelChunkTicks<T> container = this.allContainers.get(ChunkPos.asLong(deferred.pos()));
++                    if (container != null) {
++                        container.schedule(deferred);
++                    }
++                }
++                break;
++            }
+             ScheduledTick<T> scheduledtick = this.toRunThisTick.poll();
+             if (!this.toRunThisTickSet.isEmpty()) {
+                 this.toRunThisTickSet.remove(scheduledtick);
+@@ -189,6 +_,7 @@
+ 
+             this.alreadyRunThisTick.add(scheduledtick);
+             p_193273_.accept(scheduledtick.pos(), scheduledtick.type());
++            executed++;
+         }
+     }
+ 

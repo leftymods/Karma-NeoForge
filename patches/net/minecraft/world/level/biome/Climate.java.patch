@@ -1,0 +1,52 @@
+--- a/net/minecraft/world/level/biome/Climate.java
++++ b/net/minecraft/world/level/biome/Climate.java
+@@ -509,10 +_,47 @@
+             float f = 0.0F;
+             float f1 = p_207878_;
+             BlockPos blockpos = this.result.location();
++            int baseX = blockpos.getX();
++            int baseZ = blockpos.getZ();
++
++            int estimatedSteps = (int)((p_207877_ / p_207878_) * (p_207877_ / p_207878_) * 3.5F) + 16;
++            if (estimatedSteps >= 64) {
++                int[] xs = new int[estimatedSteps];
++                int[] zs = new int[estimatedSteps];
++                int count = 0;
++                while (f1 <= p_207877_) {
++                    if (count == xs.length) {
++                        xs = Arrays.copyOf(xs, xs.length * 2);
++                        zs = Arrays.copyOf(zs, zs.length * 2);
++                    }
++                    xs[count] = baseX + (int)(Math.sin((double)f) * (double)f1);
++                    zs[count] = baseZ + (int)(Math.cos((double)f) * (double)f1);
++                    count++;
++
++                    f += p_207878_ / f1;
++                    if ((double)f > Math.PI * 2) {
++                        f = 0.0F;
++                        f1 += p_207878_;
++                    }
++                }
++                final int[] finalXs = xs;
++                final int[] finalZs = zs;
++                Climate.SpawnFinder.Result[] results = new Climate.SpawnFinder.Result[count];
++                java.util.stream.IntStream.range(0, count).parallel().forEach(idx -> {
++                    results[idx] = getSpawnPositionAndFitness(p_207875_, p_207876_, finalXs[idx], finalZs[idx]);
++                });
++                for (int idx = 0; idx < count; idx++) {
++                    Climate.SpawnFinder.Result r = results[idx];
++                    if (r.fitness() < this.result.fitness()) {
++                        this.result = r;
++                    }
++                }
++                return;
++            }
+ 
+             while (f1 <= p_207877_) {
+-                int i = blockpos.getX() + (int)(Math.sin((double)f) * (double)f1);
+-                int j = blockpos.getZ() + (int)(Math.cos((double)f) * (double)f1);
++                int i = baseX + (int)(Math.sin((double)f) * (double)f1);
++                int j = baseZ + (int)(Math.cos((double)f) * (double)f1);
+                 Climate.SpawnFinder.Result climate$spawnfinder$result = getSpawnPositionAndFitness(p_207875_, p_207876_, i, j);
+                 if (climate$spawnfinder$result.fitness() < this.result.fitness()) {
+                     this.result = climate$spawnfinder$result;
