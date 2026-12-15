@@ -32,7 +32,7 @@
 +                        return null;
 +                    }
 +                } catch (IllegalArgumentException | JsonParseException jsonparseexception) {
-+                    LOGGER.error("Parsing error loading recipe {}", resourcelocation, jsonparseexception);
++                    LOGGER.error("Parsing error loading recipe {}: {}", resourcelocation, jsonparseexception.getMessage());
 +                    return null;
 +                }
 +            }).filter(java.util.Objects::nonNull).toList();
@@ -57,7 +57,7 @@
 +                        LOGGER.debug("Skipping loading recipe {} as its conditions were not met", resourcelocation);
 +                    });
 +                } catch (IllegalArgumentException | JsonParseException jsonparseexception) {
-+                    LOGGER.error("Parsing error loading recipe {}", resourcelocation, jsonparseexception);
++                    LOGGER.error("Parsing error loading recipe {}: {}", resourcelocation, jsonparseexception.getMessage());
 +                }
              }
          }

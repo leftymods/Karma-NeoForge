@@ -1,5 +1,24 @@
 --- a/net/minecraft/server/level/ChunkMap.java
 +++ b/net/minecraft/server/level/ChunkMap.java
+@@ -25,6 +_,7 @@
+ import java.io.Writer;
+ import java.nio.file.Path;
+ import java.util.ArrayList;
++import java.util.Arrays;
+ import java.util.HashMap;
+ import java.util.List;
+ import java.util.Locale;
+@@ -38,8 +_,10 @@
+ import java.util.concurrent.CompletionException;
+ import java.util.concurrent.Executor;
+ import java.util.concurrent.atomic.AtomicInteger;
++import java.util.concurrent.locks.ReentrantLock;
+ import java.util.function.BooleanSupplier;
+ import java.util.function.Consumer;
++import java.util.function.Function;
+ import java.util.function.IntFunction;
+ import java.util.function.IntSupplier;
+ import java.util.function.Supplier;
 @@ -115,6 +_,7 @@
      public static final int FORCED_TICKET_LEVEL = ChunkLevel.byStatus(FullChunkStatus.ENTITY_TICKING);
      private final Long2ObjectLinkedOpenHashMap<ChunkHolder> updatingChunkMap = new Long2ObjectLinkedOpenHashMap<>();
@@ -69,6 +88,104 @@
                      this.lightEngine.updateChunkStatus(chunkaccess.getPos());
                      this.lightEngine.tryScheduleUpdate();
                      this.progressListener.onStatusChange(chunkaccess.getPos(), null);
+@@ -609,6 +_,88 @@
+         p_347698_.decreaseGenerationRefCount();
+     }
+ 
++    private static final int REGION_LOCK_STRIPE_MASK = 4095;
++    private static final ReentrantLock[] REGION_LOCKS = createRegionLocks();
++
++    private static ReentrantLock[] createRegionLocks() {
++        ReentrantLock[] locks = new ReentrantLock[REGION_LOCK_STRIPE_MASK + 1];
++        for (int i = 0; i < locks.length; i++) {
++            locks[i] = new ReentrantLock();
++        }
++        return locks;
++    }
++
++    private static int regionLockStripe(int dimHash, int chunkX, int chunkZ) {
++        int h = dimHash * 0x9E3779B9;
++        h ^= chunkX * 0x85EBCA6B;
++        h = Integer.rotateLeft(h, 13) * 5;
++        h ^= chunkZ * 0xC2B2AE35;
++        h ^= (h >>> 16);
++        return h & REGION_LOCK_STRIPE_MASK;
++    }
++
++    private static int[] acquireRegionLocks(ServerLevel level, ChunkPos center, int radius) {
++        int dimHash = level.dimension().location().hashCode();
++        int side = radius * 2 + 1;
++        int[] stripes = new int[side * side];
++        int n = 0;
++        for (int dx = -radius; dx <= radius; dx++) {
++            for (int dz = -radius; dz <= radius; dz++) {
++                stripes[n++] = regionLockStripe(dimHash, center.x + dx, center.z + dz);
++            }
++        }
++        Arrays.sort(stripes);
++        int unique = 0;
++        for (int i = 0; i < stripes.length; i++) {
++            if (i == 0 || stripes[i] != stripes[i - 1]) {
++                stripes[unique++] = stripes[i];
++            }
++        }
++        int[] acquired = unique == stripes.length ? stripes : Arrays.copyOf(stripes, unique);
++        for (int stripe : acquired) {
++            REGION_LOCKS[stripe].lock();
++        }
++        return acquired;
++    }
++
++    private static void releaseRegionLocks(int[] acquired) {
++        for (int i = acquired.length - 1; i >= 0; i--) {
++            REGION_LOCKS[acquired[i]].unlock();
++        }
++    }
++
++    private static boolean isParallelWorldGenStatus(ChunkStatus status) {
++        return status == ChunkStatus.STRUCTURE_STARTS
++            || status == ChunkStatus.STRUCTURE_REFERENCES
++            || status == ChunkStatus.SURFACE
++            || status == ChunkStatus.CARVERS
++            || status == ChunkStatus.FEATURES;
++    }
++
++    private CompletableFuture<ChunkAccess> applyStepParallel(
++        ChunkStep step, StaticCache2D<GenerationChunkHolder> cache, ChunkAccess chunk, ChunkPos chunkpos
++    ) {
++        ChunkStatus targetStatus = step.targetStatus();
++        if (!chunk.getPersistedStatus().isBefore(targetStatus) || !isParallelWorldGenStatus(targetStatus)) {
++            return step.apply(this.worldGenContext, cache, chunk);
++        }
++        if (targetStatus == ChunkStatus.FEATURES) {
++            int writeRadius = Math.max(1, step.blockStateWriteRadius());
++            return CompletableFuture.supplyAsync(() -> {
++                int[] locks = acquireRegionLocks(this.level, chunkpos, writeRadius);
++                try {
++                    return step.apply(this.worldGenContext, cache, chunk);
++                } finally {
++                    releaseRegionLocks(locks);
++                }
++            }, Util.backgroundExecutor()).thenCompose(Function.identity());
++        }
++        return CompletableFuture.supplyAsync(
++            () -> step.apply(this.worldGenContext, cache, chunk),
++            Util.backgroundExecutor()
++        ).thenCompose(Function.identity());
++    }
++
+     @Override
+     public CompletableFuture<ChunkAccess> applyStep(GenerationChunkHolder p_347627_, ChunkStep p_347638_, StaticCache2D<GenerationChunkHolder> p_347552_) {
+         ChunkPos chunkpos = p_347627_.getPos();
+@@ -621,7 +_,7 @@
+                 if (chunkaccess == null) {
+                     throw new IllegalStateException("Parent chunk missing");
+                 } else {
+-                    CompletableFuture<ChunkAccess> completablefuture = p_347638_.apply(this.worldGenContext, p_347552_, chunkaccess);
++                    CompletableFuture<ChunkAccess> completablefuture = this.applyStepParallel(p_347638_, p_347552_, chunkaccess, chunkpos);
+                     this.progressListener.onStatusChange(chunkpos, p_347638_.targetStatus());
+                     return completablefuture;
+                 }
 @@ -756,6 +_,7 @@
  
                  this.level.getProfiler().incrementCounter("chunkSave");
