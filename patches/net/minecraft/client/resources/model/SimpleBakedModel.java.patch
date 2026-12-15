@@ -13,10 +13,12 @@
      public SimpleBakedModel(
          List<BakedQuad> p_119489_,
          Map<Direction, List<BakedQuad>> p_119490_,
-@@ -37,6 +_,20 @@
+@@ -37,14 +_,36 @@
          ItemTransforms p_119495_,
          ItemOverrides p_119496_
      ) {
+-        this.unculledFaces = p_119489_;
+-        this.culledFaces = p_119490_;
 +        this(p_119489_, p_119490_, p_119491_, p_119492_, p_119493_, p_119494_, p_119495_, p_119496_, net.neoforged.neoforge.client.RenderTypeGroup.EMPTY);
 +    }
 +
@@ -31,10 +33,16 @@
 +              ItemOverrides p_119496_,
 +              net.neoforged.neoforge.client.RenderTypeGroup renderTypes
 +    ) {
-         this.unculledFaces = p_119489_;
-         this.culledFaces = p_119490_;
++        this.unculledFaces = p_119489_.isEmpty() ? List.of() : List.copyOf(p_119489_);
++        Map<Direction, List<BakedQuad>> compactCulled = Maps.newEnumMap(Direction.class);
++        for (Map.Entry<Direction, List<BakedQuad>> entry : p_119490_.entrySet()) {
++            List<BakedQuad> val = entry.getValue();
++            compactCulled.put(entry.getKey(), val == null || val.isEmpty() ? List.of() : List.copyOf(val));
++        }
++        this.culledFaces = compactCulled;
          this.hasAmbientOcclusion = p_119491_;
-@@ -45,6 +_,9 @@
+         this.isGui3d = p_119493_;
+         this.usesBlockLight = p_119492_;
          this.particleIcon = p_119494_;
          this.transforms = p_119495_;
          this.overrides = p_119496_;
