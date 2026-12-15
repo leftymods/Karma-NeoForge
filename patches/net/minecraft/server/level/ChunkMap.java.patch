@@ -31,7 +31,7 @@
 +                ? visibleMap.keySet().iterator(this.lastIncrementalSaveKey)
 +                : visibleMap.keySet().iterator();
 +            int scanned = 0;
-+            int maxScan = visibleMap.size();
++            int maxScan = Math.min(visibleMap.size(), 512);
 +            while (l < 24 && scanned < maxScan && p_140354_.getAsBoolean()) {
 +                if (!keyIterator.hasNext()) {
 +                    keyIterator = visibleMap.keySet().iterator();

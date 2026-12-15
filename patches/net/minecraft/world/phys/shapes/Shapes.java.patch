@@ -1,0 +1,12 @@
+--- a/net/minecraft/world/phys/shapes/Shapes.java
++++ b/net/minecraft/world/phys/shapes/Shapes.java
+@@ -220,6 +_,9 @@
+     }
+ 
+     public static double collide(Direction.Axis p_193136_, AABB p_193137_, Iterable<VoxelShape> p_193138_, double p_193139_) {
++        if (Math.abs(p_193139_) < 1.0E-7) {
++            return 0.0;
++        }
+         for (VoxelShape voxelshape : p_193138_) {
+             if (Math.abs(p_193139_) < 1.0E-7) {
+                 return 0.0;

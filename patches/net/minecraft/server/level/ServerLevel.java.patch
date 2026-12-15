@@ -76,6 +76,46 @@
                  if (flag1) {
                      SkeletonHorse skeletonhorse = EntityType.SKELETON_HORSE.create(this);
                      if (skeletonhorse != null) {
+@@ -516,19 +_,28 @@
+                     int k = SectionPos.sectionToBlockCoord(k1);
+ 
+                     for (int l = 0; l < p_8716_; l++) {
+-                        BlockPos blockpos1 = this.getBlockRandomPos(i, k, j, 15);
+-                        profilerfiller.push("randomTick");
+-                        BlockState blockstate = levelchunksection.getBlockState(blockpos1.getX() - i, blockpos1.getY() - k, blockpos1.getZ() - j);
+-                        if (blockstate.isRandomlyTicking()) {
+-                            blockstate.randomTick(this, blockpos1, this.random);
+-                        }
+-
++                        this.randValue = this.randValue * 3 + 1013904223;
++                        int r = this.randValue >> 2;
++                        int rx = r & 15;
++                        int ry = (r >> 16) & 15;
++                        int rz = (r >> 8) & 15;
++                        BlockState blockstate = levelchunksection.getBlockState(rx, ry, rz);
++                        boolean blockTicks = blockstate.isRandomlyTicking();
+                         FluidState fluidstate = blockstate.getFluidState();
+-                        if (fluidstate.isRandomlyTicking()) {
+-                            fluidstate.randomTick(this, blockpos1, this.random);
++                        boolean fluidTicks = fluidstate.isRandomlyTicking();
++                        if (blockTicks || fluidTicks) {
++                            profilerfiller.push("randomTick");
++                            BlockPos blockpos1 = new BlockPos(i + rx, k + ry, j + rz);
++                            if (blockTicks) {
++                                blockstate.randomTick(this, blockpos1, this.random);
++                            }
++
++                            if (fluidTicks) {
++                                fluidstate.randomTick(this, blockpos1, this.random);
++                            }
++
++                            profilerfiller.pop();
+                         }
+-
+-                        profilerfiller.pop();
+                     }
+                 }
+             }
 @@ -542,6 +_,7 @@
          BlockPos blockpos = this.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, p_295060_);
          BlockPos blockpos1 = blockpos.below();

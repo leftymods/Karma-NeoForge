@@ -1,5 +1,13 @@
 --- a/net/minecraft/server/level/ServerChunkCache.java
 +++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -64,6 +_,7 @@
+     @Nullable
+     @VisibleForDebug
+     private NaturalSpawner.SpawnState lastSpawnState;
++    private final List<ServerChunkCache.ChunkAndHolder> reusableTickingChunks = new java.util.ArrayList<>();
+ 
+     public ServerChunkCache(
+         ServerLevel p_214982_,
 @@ -150,6 +_,17 @@
                  }
              }
@@ -26,6 +34,16 @@
                  ChunkAccess chunkaccess1 = chunkholder.getChunkIfPresent(ChunkStatus.FULL);
                  if (chunkaccess1 != null) {
                      this.storeInCache(i, chunkaccess1, ChunkStatus.FULL);
+@@ -331,7 +_,8 @@
+             ProfilerFiller profilerfiller = this.level.getProfiler();
+             profilerfiller.push("pollingChunks");
+             profilerfiller.push("filteringLoadedChunks");
+-            List<ServerChunkCache.ChunkAndHolder> list = Lists.newArrayListWithCapacity(this.chunkMap.size());
++            List<ServerChunkCache.ChunkAndHolder> list = this.reusableTickingChunks;
++            list.clear();
+ 
+             for (ChunkHolder chunkholder : this.chunkMap.getChunks()) {
+                 LevelChunk levelchunk = chunkholder.getTickingChunk();
 @@ -356,7 +_,7 @@
                  for (ServerChunkCache.ChunkAndHolder serverchunkcache$chunkandholder : list) {
                      LevelChunk levelchunk1 = serverchunkcache$chunkandholder.chunk;
@@ -35,6 +53,19 @@
                          levelchunk1.incrementInhabitedTime(j);
                          if (flag1 && (this.spawnEnemies || this.spawnFriendlies) && this.level.getWorldBorder().isWithinBounds(chunkpos)) {
                              NaturalSpawner.spawnForChunk(this.level, levelchunk1, naturalspawner$spawnstate, this.spawnFriendlies, this.spawnEnemies, flag);
+@@ -375,7 +_,11 @@
+             }
+ 
+             profilerfiller.popPush("broadcast");
+-            list.forEach(p_184022_ -> p_184022_.holder.broadcastChanges(p_184022_.chunk));
++            for (int idx = 0, size = list.size(); idx < size; idx++) {
++                ServerChunkCache.ChunkAndHolder cah = list.get(idx);
++                cah.holder.broadcastChanges(cah.chunk);
++            }
++            list.clear();
+             profilerfiller.pop();
+             profilerfiller.pop();
+         }
 @@ -435,11 +_,17 @@
      }
  

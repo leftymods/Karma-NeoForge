@@ -1,0 +1,54 @@
+--- a/net/minecraft/world/level/pathfinder/PathFinder.java
++++ b/net/minecraft/world/level/pathfinder/PathFinder.java
+@@ -38,13 +_,19 @@
+         if (node == null) {
+             return null;
+         } else {
+-            Map<Target, BlockPos> map = p_77430_.stream()
+-                .collect(
+-                    Collectors.toMap(
+-                        p_326774_ -> this.nodeEvaluator.getTarget((double)p_326774_.getX(), (double)p_326774_.getY(), (double)p_326774_.getZ()),
+-                        Function.identity()
+-                    )
++            Map<Target, BlockPos> map;
++            if (p_77430_.size() == 1) {
++                BlockPos pos = p_77430_.iterator().next();
++                map = java.util.Collections.singletonMap(
++                    this.nodeEvaluator.getTarget((double)pos.getX(), (double)pos.getY(), (double)pos.getZ()),
++                    pos
+                 );
++            } else {
++                map = new java.util.HashMap<>(p_77430_.size());
++                for (BlockPos pos : p_77430_) {
++                    map.put(this.nodeEvaluator.getTarget((double)pos.getX(), (double)pos.getY(), (double)pos.getZ()), pos);
++                }
++            }
+             Path path = this.findPath(p_77428_.getProfiler(), node, map, p_77431_, p_77432_, p_77433_);
+             this.nodeEvaluator.done();
+             return path;
+@@ -56,6 +_,7 @@
+         p_164717_.push("find_path");
+         p_164717_.markForCharting(MetricCategory.PATH_FINDING);
+         Set<Target> set = p_164719_.keySet();
++        Target[] targets = set.toArray(new Target[0]);
+         p_164718_.g = 0.0F;
+         p_164718_.h = this.getBestH(p_164718_, set);
+         p_164718_.f = p_164718_.h;
+@@ -63,7 +_,7 @@
+         this.openSet.insert(p_164718_);
+         Set<Node> set1 = ImmutableSet.of();
+         int i = 0;
+-        Set<Target> set2 = Sets.newHashSetWithExpectedSize(set.size());
++        Set<Target> set2 = Sets.newHashSetWithExpectedSize(targets.length);
+         int j = (int)((float)this.maxVisitedNodes * p_164722_);
+ 
+         while (!this.openSet.isEmpty()) {
+@@ -74,7 +_,7 @@
+             Node node = this.openSet.pop();
+             node.closed = true;
+ 
+-            for (Target target : set) {
++            for (Target target : targets) {
+                 if (node.distanceManhattan(target) <= (float)p_164721_) {
+                     target.setReached();
+                     set2.add(target);
