@@ -29,6 +29,16 @@
          float f = this.minecraft.level.getRainLevel(1.0F) / (Minecraft.useFancyGraphics() ? 1.0F : 2.0F);
          if (!(f <= 0.0F)) {
              RandomSource randomsource = RandomSource.create((long)this.ticks * 312987231L);
+@@ -687,6 +_,9 @@
+             this.globalBlockEntities.clear();
+             this.sectionOcclusionGraph.waitAndReset(null);
+             this.visibleSections.clear();
++            this.destroyingBlocks.clear();
++            this.destructionProgress.clear();
++            this.playingJukeboxSongs.clear();
+         }
+     }
+ 
 @@ -942,9 +_,11 @@
          RenderSystem.clear(16640, Minecraft.ON_OSX);
          float f1 = p_109605_.getRenderDistance();
