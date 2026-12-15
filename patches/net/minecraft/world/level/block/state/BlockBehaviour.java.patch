@@ -80,6 +80,15 @@
      public abstract static class BlockStateBase extends StateHolder<Block, BlockState> {
          private final int lightEmission;
          private final boolean useShapeForLightOcclusion;
+@@ -468,7 +_,7 @@
+             this.fluidState = this.owner.getFluidState(this.asState());
+             this.isRandomlyTicking = this.owner.isRandomlyTicking(this.asState());
+             if (!this.getBlock().hasDynamicShape()) {
+-                this.cache = new BlockBehaviour.BlockStateBase.Cache(this.asState());
++                this.cache = BlockBehaviour.BlockStateBase.Cache.createDeduplicated(this.asState());
+             }
+ 
+             this.legacySolid = this.calculateSolid();
 @@ -523,14 +_,18 @@
              return this.useShapeForLightOcclusion;
          }
@@ -140,6 +149,63 @@
          public SoundType getSoundType() {
              return this.getBlock().getSoundType(this.asState());
          }
+@@ -860,7 +_,56 @@
+         }
+ 
+         static final class Cache {
++            private static final java.util.concurrent.ConcurrentHashMap<Cache, Cache> DEDUP_CACHE = new java.util.concurrent.ConcurrentHashMap<>(4096);
+             private static final Direction[] DIRECTIONS = Direction.values();
++
++            static Cache createDeduplicated(BlockState state) {
++                Cache candidate = new Cache(state);
++                Cache existing = DEDUP_CACHE.putIfAbsent(candidate, candidate);
++                return existing != null ? existing : candidate;
++            }
++
++            @Override
++            public int hashCode() {
++                int h = Boolean.hashCode(this.solidRender);
++                h = 31 * h + Boolean.hashCode(this.propagatesSkylightDown);
++                h = 31 * h + this.lightBlock;
++                h = 31 * h + System.identityHashCode(this.collisionShape);
++                h = 31 * h + Boolean.hashCode(this.largeCollisionShape);
++                h = 31 * h + Boolean.hashCode(this.isCollisionShapeFullBlock);
++                h = 31 * h + Arrays.hashCode(this.faceSturdy);
++                if (this.occlusionShapes != null) {
++                    for (VoxelShape s : this.occlusionShapes) {
++                        h = 31 * h + System.identityHashCode(s);
++                    }
++                }
++                return h;
++            }
++
++            @Override
++            public boolean equals(Object obj) {
++                if (this == obj) return true;
++                if (!(obj instanceof Cache other)) return false;
++                if (this.solidRender != other.solidRender
++                    || this.propagatesSkylightDown != other.propagatesSkylightDown
++                    || this.lightBlock != other.lightBlock
++                    || this.collisionShape != other.collisionShape
++                    || this.largeCollisionShape != other.largeCollisionShape
++                    || this.isCollisionShapeFullBlock != other.isCollisionShapeFullBlock
++                    || !Arrays.equals(this.faceSturdy, other.faceSturdy)) {
++                    return false;
++                }
++                if (this.occlusionShapes == other.occlusionShapes) return true;
++                if (this.occlusionShapes == null || other.occlusionShapes == null || this.occlusionShapes.length != other.occlusionShapes.length) {
++                    return false;
++                }
++                for (int i = 0; i < this.occlusionShapes.length; i++) {
++                    if (this.occlusionShapes[i] != other.occlusionShapes[i]) {
++                        return false;
++                    }
++                }
++                return true;
++            }
+             private static final int SUPPORT_TYPE_COUNT = SupportType.values().length;
+             protected final boolean solidRender;
+             final boolean propagatesSkylightDown;
 @@ -959,11 +_,12 @@
          PushReaction pushReaction = PushReaction.NORMAL;
          boolean spawnTerrainParticles = true;

@@ -1,0 +1,15 @@
+--- a/net/minecraft/client/gui/screens/options/LanguageSelectScreen.java
++++ b/net/minecraft/client/gui/screens/options/LanguageSelectScreen.java
+@@ -63,7 +_,11 @@
+             && !languageselectscreen$languageselectionlist$entry.code.equals(this.languageManager.getSelected())) {
+             this.languageManager.setSelected(languageselectscreen$languageselectionlist$entry.code);
+             this.options.languageCode = languageselectscreen$languageselectionlist$entry.code;
+-            this.minecraft.reloadResourcePacks();
++            this.languageManager.onResourceManagerReload(this.minecraft.getResourceManager());
++            net.neoforged.neoforge.internal.BrandingControl.resourceManagerReloadListener().onResourceManagerReload(this.minecraft.getResourceManager());
++            this.minecraft.font.clearWidthCache();
++            this.minecraft.updateTitle();
++            this.options.save();
+         }
+ 
+         this.minecraft.setScreen(this.lastScreen);
