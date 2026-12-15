@@ -88,6 +88,73 @@
                      ? blockpos.atY(Mth.floor(this.position.y - (double)p_216987_))
                      : blockpos;
              }
+@@ -880,9 +_,12 @@
+     }
+ 
+     private Vec3 collide(Vec3 p_20273_) {
++        if (p_20273_.lengthSqr() == 0.0) {
++            return p_20273_;
++        }
+         AABB aabb = this.getBoundingBox();
+         List<VoxelShape> list = this.level().getEntityCollisions(this, aabb.expandTowards(p_20273_));
+-        Vec3 vec3 = p_20273_.lengthSqr() == 0.0 ? p_20273_ : collideBoundingBox(this, p_20273_, aabb, this.level(), list);
++        Vec3 vec3 = collideBoundingBox(this, p_20273_, aabb, this.level(), list);
+         boolean flag = p_20273_.x != vec3.x;
+         boolean flag1 = p_20273_.y != vec3.y;
+         boolean flag2 = p_20273_.z != vec3.z;
+@@ -1007,28 +_,43 @@
+ 
+     protected void checkInsideBlocks() {
+         AABB aabb = this.getBoundingBox();
+-        BlockPos blockpos = BlockPos.containing(aabb.minX + 1.0E-7, aabb.minY + 1.0E-7, aabb.minZ + 1.0E-7);
+-        BlockPos blockpos1 = BlockPos.containing(aabb.maxX - 1.0E-7, aabb.maxY - 1.0E-7, aabb.maxZ - 1.0E-7);
+-        if (this.level().hasChunksAt(blockpos, blockpos1)) {
++        int minX = Mth.floor(aabb.minX + 1.0E-7);
++        int minY = Mth.floor(aabb.minY + 1.0E-7);
++        int minZ = Mth.floor(aabb.minZ + 1.0E-7);
++        int maxX = Mth.floor(aabb.maxX - 1.0E-7);
++        int maxY = Mth.floor(aabb.maxY - 1.0E-7);
++        int maxZ = Mth.floor(aabb.maxZ - 1.0E-7);
++        Level level = this.level();
++        if (level.hasChunksAt(minX, minY, minZ, maxX, maxY, maxZ)) {
+             BlockPos.MutableBlockPos blockpos$mutableblockpos = new BlockPos.MutableBlockPos();
++            net.minecraft.world.level.chunk.LevelChunk lastChunk = null;
++            int lastChunkX = Integer.MIN_VALUE;
++            int lastChunkZ = Integer.MIN_VALUE;
+ 
+-            for (int i = blockpos.getX(); i <= blockpos1.getX(); i++) {
+-                for (int j = blockpos.getY(); j <= blockpos1.getY(); j++) {
+-                    for (int k = blockpos.getZ(); k <= blockpos1.getZ(); k++) {
++            for (int i = minX; i <= maxX; i++) {
++                int cx = i >> 4;
++                for (int k = minZ; k <= maxZ; k++) {
++                    int cz = k >> 4;
++                    if (lastChunk == null || cx != lastChunkX || cz != lastChunkZ) {
++                        lastChunk = level.getChunk(cx, cz);
++                        lastChunkX = cx;
++                        lastChunkZ = cz;
++                    }
++                    for (int j = minY; j <= maxY; j++) {
+                         if (!this.isAlive()) {
+                             return;
+                         }
+ 
+                         blockpos$mutableblockpos.set(i, j, k);
+-                        BlockState blockstate = this.level().getBlockState(blockpos$mutableblockpos);
++                        BlockState blockstate = lastChunk.getBlockState(blockpos$mutableblockpos);
+ 
+                         try {
+-                            blockstate.entityInside(this.level(), blockpos$mutableblockpos, this);
++                            blockstate.entityInside(level, blockpos$mutableblockpos, this);
+                             this.onInsideBlock(blockstate);
+                         } catch (Throwable throwable) {
+                             CrashReport crashreport = CrashReport.forThrowable(throwable, "Colliding entity with block");
+                             CrashReportCategory crashreportcategory = crashreport.addCategory("Block being collided with");
+-                            CrashReportCategory.populateBlockDetails(crashreportcategory, this.level(), blockpos$mutableblockpos, blockstate);
++                            CrashReportCategory.populateBlockDetails(crashreportcategory, level, blockpos$mutableblockpos, blockstate);
+                             throw new ReportedException(crashreport);
+                         }
+                     }
 @@ -1076,19 +_,19 @@
          return !blockstate.is(BlockTags.INSIDE_STEP_SOUND_BLOCKS) && !blockstate.is(BlockTags.COMBINATION_STEP_SOUND_BLOCKS) ? p_278049_ : blockpos;
      }

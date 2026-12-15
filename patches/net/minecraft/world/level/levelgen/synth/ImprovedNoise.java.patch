@@ -1,0 +1,64 @@
+--- a/net/minecraft/world/level/levelgen/synth/ImprovedNoise.java
++++ b/net/minecraft/world/level/levelgen/synth/ImprovedNoise.java
+@@ -75,7 +_,21 @@
+     }
+ 
+     private static double gradDot(int p_75336_, double p_75337_, double p_75338_, double p_75339_) {
+-        return SimplexNoise.dot(SimplexNoise.GRADIENT[p_75336_ & 15], p_75337_, p_75338_, p_75339_);
++        return switch (p_75336_ & 15) {
++            case 0, 12 -> p_75337_ + p_75338_;
++            case 1, 14 -> -p_75337_ + p_75338_;
++            case 2 -> p_75337_ - p_75338_;
++            case 3 -> -p_75337_ - p_75338_;
++            case 4 -> p_75337_ + p_75339_;
++            case 5 -> -p_75337_ + p_75339_;
++            case 6 -> p_75337_ - p_75339_;
++            case 7 -> -p_75337_ - p_75339_;
++            case 8 -> p_75338_ + p_75339_;
++            case 9, 13 -> -p_75338_ + p_75339_;
++            case 10 -> p_75338_ - p_75339_;
++            case 11, 15 -> -p_75338_ - p_75339_;
++            default -> 0.0;
++        };
+     }
+ 
+     private int p(int p_75334_) {
+@@ -83,20 +_,24 @@
+     }
+ 
+     private double sampleAndLerp(int p_164318_, int p_164319_, int p_164320_, double p_164321_, double p_164322_, double p_164323_, double p_164324_) {
+-        int i = this.p(p_164318_);
+-        int j = this.p(p_164318_ + 1);
+-        int k = this.p(i + p_164319_);
+-        int l = this.p(i + p_164319_ + 1);
+-        int i1 = this.p(j + p_164319_);
+-        int j1 = this.p(j + p_164319_ + 1);
+-        double d0 = gradDot(this.p(k + p_164320_), p_164321_, p_164322_, p_164323_);
+-        double d1 = gradDot(this.p(i1 + p_164320_), p_164321_ - 1.0, p_164322_, p_164323_);
+-        double d2 = gradDot(this.p(l + p_164320_), p_164321_, p_164322_ - 1.0, p_164323_);
+-        double d3 = gradDot(this.p(j1 + p_164320_), p_164321_ - 1.0, p_164322_ - 1.0, p_164323_);
+-        double d4 = gradDot(this.p(k + p_164320_ + 1), p_164321_, p_164322_, p_164323_ - 1.0);
+-        double d5 = gradDot(this.p(i1 + p_164320_ + 1), p_164321_ - 1.0, p_164322_, p_164323_ - 1.0);
+-        double d6 = gradDot(this.p(l + p_164320_ + 1), p_164321_, p_164322_ - 1.0, p_164323_ - 1.0);
+-        double d7 = gradDot(this.p(j1 + p_164320_ + 1), p_164321_ - 1.0, p_164322_ - 1.0, p_164323_ - 1.0);
++        byte[] perm = this.p;
++        int i = perm[p_164318_ & 0xFF] & 0xFF;
++        int j = perm[(p_164318_ + 1) & 0xFF] & 0xFF;
++        int k = perm[(i + p_164319_) & 0xFF] & 0xFF;
++        int l = perm[(i + p_164319_ + 1) & 0xFF] & 0xFF;
++        int i1 = perm[(j + p_164319_) & 0xFF] & 0xFF;
++        int j1 = perm[(j + p_164319_ + 1) & 0xFF] & 0xFF;
++        double x1 = p_164321_ - 1.0;
++        double y1 = p_164322_ - 1.0;
++        double z1 = p_164323_ - 1.0;
++        double d0 = gradDot(perm[(k + p_164320_) & 0xFF] & 0xFF, p_164321_, p_164322_, p_164323_);
++        double d1 = gradDot(perm[(i1 + p_164320_) & 0xFF] & 0xFF, x1, p_164322_, p_164323_);
++        double d2 = gradDot(perm[(l + p_164320_) & 0xFF] & 0xFF, p_164321_, y1, p_164323_);
++        double d3 = gradDot(perm[(j1 + p_164320_) & 0xFF] & 0xFF, x1, y1, p_164323_);
++        double d4 = gradDot(perm[(k + p_164320_ + 1) & 0xFF] & 0xFF, p_164321_, p_164322_, z1);
++        double d5 = gradDot(perm[(i1 + p_164320_ + 1) & 0xFF] & 0xFF, x1, p_164322_, z1);
++        double d6 = gradDot(perm[(l + p_164320_ + 1) & 0xFF] & 0xFF, p_164321_, y1, z1);
++        double d7 = gradDot(perm[(j1 + p_164320_ + 1) & 0xFF] & 0xFF, x1, y1, z1);
+         double d8 = Mth.smoothstep(p_164321_);
+         double d9 = Mth.smoothstep(p_164324_);
+         double d10 = Mth.smoothstep(p_164323_);

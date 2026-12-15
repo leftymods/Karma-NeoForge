@@ -1,17 +1,31 @@
 --- a/net/minecraft/client/gui/GuiGraphics.java
 +++ b/net/minecraft/client/gui/GuiGraphics.java
-@@ -268,6 +_,11 @@
+@@ -227,6 +_,9 @@
+     }
+ 
+     public void fillGradient(RenderType p_286522_, int p_286535_, int p_286839_, int p_286242_, int p_286856_, int p_286809_, int p_286833_, int p_286706_) {
++        if (p_286535_ == p_286242_ || p_286839_ == p_286856_) {
++            return;
++        }
+         VertexConsumer vertexconsumer = this.bufferSource.getBuffer(p_286522_);
+         this.fillGradient(vertexconsumer, p_286535_, p_286839_, p_286242_, p_286856_, p_286706_, p_286809_, p_286833_);
+         this.flushIfUnmanaged();
+@@ -268,8 +_,13 @@
      }
  
      public int drawString(Font p_283343_, @Nullable String p_281896_, int p_283569_, int p_283418_, int p_281560_, boolean p_282130_) {
+-        if (p_281896_ == null) {
+-            return 0;
 +        return this.drawString(p_283343_, p_281896_, (float)p_283569_, (float)p_283418_, p_281560_, p_282130_);
 +    }
 +
 +    // Forge: Add float variant for x,y coordinates, with a string as input
 +    public int drawString(Font p_283343_, @Nullable String p_281896_, float p_283569_, float p_283418_, int p_281560_, boolean p_282130_) {
-         if (p_281896_ == null) {
-             return 0;
++        if (p_281896_ == null || p_281896_.isEmpty()) {
++            return p_281896_ == null ? 0 : (int)p_283569_;
          } else {
+             int i = p_283343_.drawInBatch(
+                 p_281896_,
 @@ -294,6 +_,11 @@
      }
  

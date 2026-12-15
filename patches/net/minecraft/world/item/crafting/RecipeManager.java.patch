@@ -1,27 +1,106 @@
 --- a/net/minecraft/world/item/crafting/RecipeManager.java
 +++ b/net/minecraft/world/item/crafting/RecipeManager.java
-@@ -50,16 +_,22 @@
+@@ -50,18 +_,49 @@
          this.hasErrors = false;
          Builder<RecipeType<?>, RecipeHolder<?>> builder = ImmutableMultimap.builder();
          com.google.common.collect.ImmutableMap.Builder<ResourceLocation, RecipeHolder<?>> builder1 = ImmutableMap.builder();
 -        RegistryOps<JsonElement> registryops = this.registries.createSerializationContext(JsonOps.INSTANCE);
-+        RegistryOps<JsonElement> registryops = this.makeConditionalOps(); // Neo: add condition context
- 
-         for (Entry<ResourceLocation, JsonElement> entry : p_44037_.entrySet()) {
-             ResourceLocation resourcelocation = entry.getKey();
-+            if (resourcelocation.getPath().startsWith("_")) continue; //Forge: filter anything beginning with "_" as it's used for metadata.
- 
-             try {
+-
+-        for (Entry<ResourceLocation, JsonElement> entry : p_44037_.entrySet()) {
+-            ResourceLocation resourcelocation = entry.getKey();
+-
+-            try {
 -                Recipe<?> recipe = Recipe.CODEC.parse(registryops, entry.getValue()).getOrThrow(JsonParseException::new);
-+                var decoded = Recipe.CONDITIONAL_CODEC.parse(registryops, entry.getValue()).getOrThrow(JsonParseException::new);
-+                decoded.ifPresentOrElse(r -> {
-+                Recipe<?> recipe = r.carrier();
-                 RecipeHolder<?> recipeholder = new RecipeHolder<>(resourcelocation, recipe);
-                 builder.put(recipe.getType(), recipeholder);
-                 builder1.put(resourcelocation, recipeholder);
-+                }, () -> {
-+                    LOGGER.debug("Skipping loading recipe {} as its conditions were not met", resourcelocation);
-+                });
-             } catch (IllegalArgumentException | JsonParseException jsonparseexception) {
-                 LOGGER.error("Parsing error loading recipe {}", resourcelocation, jsonparseexception);
+-                RecipeHolder<?> recipeholder = new RecipeHolder<>(resourcelocation, recipe);
+-                builder.put(recipe.getType(), recipeholder);
+-                builder1.put(resourcelocation, recipeholder);
+-            } catch (IllegalArgumentException | JsonParseException jsonparseexception) {
+-                LOGGER.error("Parsing error loading recipe {}", resourcelocation, jsonparseexception);
++        RegistryOps<JsonElement> registryops = this.makeConditionalOps(); // Neo: add condition context
++
++        if (p_44037_.size() >= 64) {
++            List<RecipeHolder<?>> parsedRecipes = p_44037_.entrySet().parallelStream().<RecipeHolder<?>>map(entry -> {
++                ResourceLocation resourcelocation = entry.getKey();
++                if (resourcelocation.getPath().startsWith("_")) return null;
++
++                try {
++                    var decoded = Recipe.CONDITIONAL_CODEC.parse(registryops, entry.getValue()).getOrThrow(JsonParseException::new);
++                    if (decoded.isPresent()) {
++                        return new RecipeHolder<>(resourcelocation, decoded.get().carrier());
++                    } else {
++                        LOGGER.debug("Skipping loading recipe {} as its conditions were not met", resourcelocation);
++                        return null;
++                    }
++                } catch (IllegalArgumentException | JsonParseException jsonparseexception) {
++                    LOGGER.error("Parsing error loading recipe {}", resourcelocation, jsonparseexception);
++                    return null;
++                }
++            }).filter(java.util.Objects::nonNull).toList();
++
++            for (RecipeHolder<?> recipeholder : parsedRecipes) {
++                builder.put(recipeholder.value().getType(), recipeholder);
++                builder1.put(recipeholder.id(), recipeholder);
++            }
++        } else {
++            for (Entry<ResourceLocation, JsonElement> entry : p_44037_.entrySet()) {
++                ResourceLocation resourcelocation = entry.getKey();
++                if (resourcelocation.getPath().startsWith("_")) continue; //Forge: filter anything beginning with "_" as it's used for metadata.
++
++                try {
++                    var decoded = Recipe.CONDITIONAL_CODEC.parse(registryops, entry.getValue()).getOrThrow(JsonParseException::new);
++                    decoded.ifPresentOrElse(r -> {
++                    Recipe<?> recipe = r.carrier();
++                    RecipeHolder<?> recipeholder = new RecipeHolder<>(resourcelocation, recipe);
++                    builder.put(recipe.getType(), recipeholder);
++                    builder1.put(resourcelocation, recipeholder);
++                    }, () -> {
++                        LOGGER.debug("Skipping loading recipe {} as its conditions were not met", resourcelocation);
++                    });
++                } catch (IllegalArgumentException | JsonParseException jsonparseexception) {
++                    LOGGER.error("Parsing error loading recipe {}", resourcelocation, jsonparseexception);
++                }
              }
+         }
+ 
+@@ -91,9 +_,15 @@
+         if (p_345826_.isEmpty()) {
+             return Optional.empty();
+         } else {
+-            return p_346407_ != null && p_346407_.value().matches(p_345826_, p_220251_)
+-                ? Optional.of(p_346407_)
+-                : this.byType(p_220249_).stream().filter(p_344413_ -> p_344413_.value().matches(p_345826_, p_220251_)).findFirst();
++            if (p_346407_ != null && p_346407_.value().matches(p_345826_, p_220251_)) {
++                return Optional.of(p_346407_);
++            }
++            for (RecipeHolder<T> holder : this.byType(p_220249_)) {
++                if (holder.value().matches(p_345826_, p_220251_)) {
++                    return Optional.of(holder);
++                }
++            }
++            return Optional.empty();
+         }
+     }
+ 
+@@ -102,11 +_,17 @@
+     }
+ 
+     public <I extends RecipeInput, T extends Recipe<I>> List<RecipeHolder<T>> getRecipesFor(RecipeType<T> p_44057_, I p_346353_, Level p_44059_) {
+-        return this.byType(p_44057_)
+-            .stream()
+-            .filter(p_344410_ -> p_344410_.value().matches(p_346353_, p_44059_))
+-            .sorted(Comparator.comparing(p_335290_ -> p_335290_.value().getResultItem(p_44059_.registryAccess()).getDescriptionId()))
+-            .collect(Collectors.toList());
++        Collection<RecipeHolder<T>> all = this.byType(p_44057_);
++        List<RecipeHolder<T>> matched = new java.util.ArrayList<>();
++        for (RecipeHolder<T> holder : all) {
++            if (holder.value().matches(p_346353_, p_44059_)) {
++                matched.add(holder);
++            }
++        }
++        if (matched.size() > 1) {
++            matched.sort(Comparator.comparing(p_335290_ -> p_335290_.value().getResultItem(p_44059_.registryAccess()).getDescriptionId()));
++        }
++        return matched;
+     }
+ 
+     private <I extends RecipeInput, T extends Recipe<I>> Collection<RecipeHolder<T>> byType(RecipeType<T> p_44055_) {

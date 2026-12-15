@@ -1,6 +1,35 @@
 --- a/net/minecraft/server/network/PlayerChunkSender.java
 +++ b/net/minecraft/server/network/PlayerChunkSender.java
-@@ -74,9 +_,12 @@
+@@ -2,8 +_,10 @@
+ 
+ import com.google.common.collect.Comparators;
+ import com.mojang.logging.LogUtils;
++import it.unimi.dsi.fastutil.longs.LongArrays;
+ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+ import it.unimi.dsi.fastutil.longs.LongSet;
++import java.util.ArrayList;
+ import java.util.Comparator;
+ import java.util.List;
+ import java.util.Objects;
+@@ -24,14 +_,14 @@
+     private static final Logger LOGGER = LogUtils.getLogger();
+     public static final float MIN_CHUNKS_PER_TICK = 0.01F;
+     public static final float MAX_CHUNKS_PER_TICK = 64.0F;
+-    private static final float START_CHUNKS_PER_TICK = 9.0F;
++    private static final float START_CHUNKS_PER_TICK = 16.0F;
+     private static final int MAX_UNACKNOWLEDGED_BATCHES = 10;
+     private final LongSet pendingChunks = new LongOpenHashSet();
+     private final boolean memoryConnection;
+-    private float desiredChunksPerTick = 9.0F;
++    private float desiredChunksPerTick = 16.0F;
+     private float batchQuota;
+     private int unacknowledgedBatches;
+-    private int maxUnacknowledgedBatches = 1;
++    private int maxUnacknowledgedBatches = 4;
+ 
+     public PlayerChunkSender(boolean p_294754_) {
+         this.memoryConnection = p_294754_;
+@@ -74,34 +_,36 @@
      }
  
      private static void sendChunk(ServerGamePacketListenerImpl p_295237_, ServerLevel p_294963_, LevelChunk p_295144_) {
@@ -14,3 +43,49 @@
      }
  
      private List<LevelChunk> collectChunksToSend(ChunkMap p_296053_, ChunkPos p_295659_) {
+-        int i = Mth.floor(this.batchQuota);
+-        List<LevelChunk> list;
+-        if (!this.memoryConnection && this.pendingChunks.size() > i) {
+-            list = this.pendingChunks
+-                .stream()
+-                .collect(Comparators.least(i, Comparator.comparingInt(p_295659_::distanceSquared)))
+-                .stream()
+-                .mapToLong(Long::longValue)
+-                .mapToObj(p_296053_::getChunkToSend)
+-                .filter(Objects::nonNull)
+-                .toList();
+-        } else {
+-            list = this.pendingChunks
+-                .longStream()
+-                .mapToObj(p_296053_::getChunkToSend)
+-                .filter(Objects::nonNull)
+-                .sorted(Comparator.comparingInt(p_294268_ -> p_295659_.distanceSquared(p_294268_.getPos())))
+-                .toList();
+-        }
+-
+-        for (LevelChunk levelchunk : list) {
+-            this.pendingChunks.remove(levelchunk.getPos().toLong());
++        int maxCount = Mth.floor(this.batchQuota);
++        int pendingSize = this.pendingChunks.size();
++        if (pendingSize == 0) {
++            return List.of();
++        }
++
++        long[] positions = this.pendingChunks.toLongArray();
++        if (positions.length > 1) {
++            LongArrays.quickSort(positions, (a, b) -> Integer.compare(p_295659_.distanceSquared(a), p_295659_.distanceSquared(b)));
++        }
++
++        boolean limitCount = !this.memoryConnection && pendingSize > maxCount;
++        int limit = limitCount ? maxCount : positions.length;
++        List<LevelChunk> list = new ArrayList<>(Math.min(limit, positions.length));
++        for (int idx = 0; idx < positions.length && list.size() < limit; idx++) {
++            long pos = positions[idx];
++            LevelChunk levelchunk = p_296053_.getChunkToSend(pos);
++            if (levelchunk != null) {
++                list.add(levelchunk);
++                this.pendingChunks.remove(pos);
++            }
+         }
+ 
+         return list;

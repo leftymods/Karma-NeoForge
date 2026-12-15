@@ -27,9 +27,9 @@ public class BrandingControl {
     private static void computeBranding() {
         if (brandings == null) {
             ImmutableList.Builder<String> brd = ImmutableList.builder();
-            brd.add("Minecraft " + DetectedVersion.BUILT_IN.getName());
+            brd.add("Karma Neoforge " + DetectedVersion.BUILT_IN.getName());
             int modCount = ModList.get().size();
-            brd.add(FMLTranslations.parseMessage("fml.menu.branding", ForgeSnapshotsMod.BRANDING_NAME + ' ' + NeoForgeVersion.getVersion(), modCount));
+            brd.add(FMLTranslations.parseMessage("fml.menu.branding", "Karma Neoforge " + NeoForgeVersion.getVersion(), modCount));
             brandings = brd.build();
             brandingsNoMC = brandings.subList(1, brandings.size());
         }
@@ -54,12 +54,16 @@ public class BrandingControl {
 
     public static void forEachLine(boolean includeMC, boolean reverse, BiConsumer<Integer, String> lineConsumer) {
         final List<String> brandings = getBrandings(includeMC, reverse);
-        IntStream.range(0, brandings.size()).boxed().forEachOrdered(idx -> lineConsumer.accept(idx, brandings.get(idx)));
+        for (int idx = 0, size = brandings.size(); idx < size; idx++) {
+            lineConsumer.accept(idx, brandings.get(idx));
+        }
     }
 
     public static void forEachAboveCopyrightLine(BiConsumer<Integer, String> lineConsumer) {
         computeOverCopyrightBrandings();
-        IntStream.range(0, overCopyrightBrandings.size()).boxed().forEachOrdered(idx -> lineConsumer.accept(idx, overCopyrightBrandings.get(idx)));
+        for (int idx = 0, size = overCopyrightBrandings.size(); idx < size; idx++) {
+            lineConsumer.accept(idx, overCopyrightBrandings.get(idx));
+        }
     }
 
     public static String getClientBranding() {

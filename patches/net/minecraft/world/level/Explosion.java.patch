@@ -1,5 +1,152 @@
 --- a/net/minecraft/world/level/Explosion.java
 +++ b/net/minecraft/world/level/Explosion.java
+@@ -3,6 +_,8 @@
+ import com.google.common.collect.Maps;
+ import com.google.common.collect.Sets;
+ import com.mojang.datafixers.util.Pair;
++import it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap;
++import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+ import java.util.ArrayList;
+ import java.util.List;
+@@ -213,11 +_,11 @@
+         return new Vec3(this.x, this.y, this.z);
+     }
+ 
+-    public void explode() {
+-        this.level.gameEvent(this.source, GameEvent.EXPLODE, new Vec3(this.x, this.y, this.z));
+-        Set<BlockPos> set = Sets.newHashSet();
+-        int i = 16;
++    private static final double[] RAY_DIRECTIONS = createRayDirections();
+ 
++    private static double[] createRayDirections() {
++        double[] dirs = new double[1352 * 3];
++        int idx = 0;
+         for (int j = 0; j < 16; j++) {
+             for (int k = 0; k < 16; k++) {
+                 for (int l = 0; l < 16; l++) {
+@@ -226,37 +_,93 @@
+                         double d1 = (double)((float)k / 15.0F * 2.0F - 1.0F);
+                         double d2 = (double)((float)l / 15.0F * 2.0F - 1.0F);
+                         double d3 = Math.sqrt(d0 * d0 + d1 * d1 + d2 * d2);
+-                        d0 /= d3;
+-                        d1 /= d3;
+-                        d2 /= d3;
+-                        float f = this.radius * (0.7F + this.level.random.nextFloat() * 0.6F);
+-                        double d4 = this.x;
+-                        double d6 = this.y;
+-                        double d8 = this.z;
+-
+-                        for (float f1 = 0.3F; f > 0.0F; f -= 0.22500001F) {
+-                            BlockPos blockpos = BlockPos.containing(d4, d6, d8);
+-                            BlockState blockstate = this.level.getBlockState(blockpos);
+-                            FluidState fluidstate = this.level.getFluidState(blockpos);
+-                            if (!this.level.isInWorldBounds(blockpos)) {
+-                                break;
+-                            }
+-
+-                            Optional<Float> optional = this.damageCalculator.getBlockExplosionResistance(this, this.level, blockpos, blockstate, fluidstate);
+-                            if (optional.isPresent()) {
+-                                f -= (optional.get() + 0.3F) * 0.3F;
+-                            }
+-
+-                            if (f > 0.0F && this.damageCalculator.shouldBlockExplode(this, this.level, blockpos, blockstate, f)) {
+-                                set.add(blockpos);
+-                            }
+-
+-                            d4 += d0 * 0.3F;
+-                            d6 += d1 * 0.3F;
+-                            d8 += d2 * 0.3F;
++                        dirs[idx++] = (d0 / d3) * 0.3F;
++                        dirs[idx++] = (d1 / d3) * 0.3F;
++                        dirs[idx++] = (d2 / d3) * 0.3F;
++                    }
++                }
++            }
++        }
++        return dirs;
++    }
++
++    public void explode() {
++        this.level.gameEvent(this.source, GameEvent.EXPLODE, new Vec3(this.x, this.y, this.z));
++        Set<BlockPos> set = Sets.newHashSet();
++        BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
++        Long2ObjectOpenHashMap<BlockState> stateCache = new Long2ObjectOpenHashMap<>(256);
++        Long2FloatOpenHashMap resistanceCache = new Long2FloatOpenHashMap(256);
++        resistanceCache.defaultReturnValue(Float.NEGATIVE_INFINITY);
++        net.minecraft.world.level.chunk.LevelChunk lastChunk = null;
++        int lastChunkX = Integer.MIN_VALUE;
++        int lastChunkZ = Integer.MIN_VALUE;
++        int minBuildHeight = this.level.getMinBuildHeight();
++        int maxBuildHeight = this.level.getMaxBuildHeight();
++
++        for (int rayIdx = 0; rayIdx < RAY_DIRECTIONS.length; rayIdx += 3) {
++            double stepX = RAY_DIRECTIONS[rayIdx];
++            double stepY = RAY_DIRECTIONS[rayIdx + 1];
++            double stepZ = RAY_DIRECTIONS[rayIdx + 2];
++            float f = this.radius * (0.7F + this.level.random.nextFloat() * 0.6F);
++            double d4 = this.x;
++            double d6 = this.y;
++            double d8 = this.z;
++            int prevX = Integer.MIN_VALUE;
++            int prevY = Integer.MIN_VALUE;
++            int prevZ = Integer.MIN_VALUE;
++            BlockState cachedState = null;
++            float cachedResistance = Float.NaN;
++
++            for (; f > 0.0F; f -= 0.22500001F) {
++                int bx = Mth.floor(d4);
++                int by = Mth.floor(d6);
++                int bz = Mth.floor(d8);
++                if (by < minBuildHeight || by >= maxBuildHeight) {
++                    break;
++                }
++
++                if (bx != prevX || by != prevY || bz != prevZ) {
++                    prevX = bx;
++                    prevY = by;
++                    prevZ = bz;
++                    mutablePos.set(bx, by, bz);
++                    if (!this.level.isInWorldBounds(mutablePos)) {
++                        break;
++                    }
++
++                    long posLong = mutablePos.asLong();
++                    float res = resistanceCache.get(posLong);
++                    if (res == Float.NEGATIVE_INFINITY) {
++                        int cx = bx >> 4;
++                        int cz = bz >> 4;
++                        if (lastChunk == null || cx != lastChunkX || cz != lastChunkZ) {
++                            lastChunk = this.level.getChunk(cx, cz);
++                            lastChunkX = cx;
++                            lastChunkZ = cz;
+                         }
++                        cachedState = lastChunk.getBlockState(mutablePos);
++                        FluidState fluidstate = cachedState.getFluidState();
++                        Optional<Float> optional = this.damageCalculator.getBlockExplosionResistance(this, this.level, mutablePos, cachedState, fluidstate);
++                        cachedResistance = optional.isPresent() ? (optional.get() + 0.3F) * 0.3F : Float.NaN;
++                        stateCache.put(posLong, cachedState);
++                        resistanceCache.put(posLong, cachedResistance);
++                    } else {
++                        cachedState = stateCache.get(posLong);
++                        cachedResistance = res;
+                     }
+                 }
++
++                if (!Float.isNaN(cachedResistance)) {
++                    f -= cachedResistance;
++                }
++
++                if (f > 0.0F && cachedState != null && !cachedState.isAir() && this.damageCalculator.shouldBlockExplode(this, this.level, mutablePos, cachedState, f)) {
++                    set.add(mutablePos.immutable());
++                }
++
++                d4 += stepX;
++                d6 += stepY;
++                d8 += stepZ;
+             }
+         }
+ 
 @@ -269,6 +_,7 @@
          int j2 = Mth.floor(this.z - (double)f2 - 1.0);
          int j1 = Mth.floor(this.z + (double)f2 + 1.0);

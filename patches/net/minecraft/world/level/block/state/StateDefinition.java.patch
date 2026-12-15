@@ -1,0 +1,14 @@
+--- a/net/minecraft/world/level/block/state/StateDefinition.java
++++ b/net/minecraft/world/level/block/state/StateDefinition.java
+@@ -65,8 +_,9 @@
+             list.add(s1);
+         });
+ 
+-        for (S s : list) {
+-            s.populateNeighbours(map);
++        StateHolder.CompactNeighbourLayout<S> compactLayout = new StateHolder.CompactNeighbourLayout<>(this.propertiesByName.values(), list);
++        for (int idx = 0; idx < list.size(); idx++) {
++            list.get(idx).populateCompactNeighbours(compactLayout, idx);
+         }
+ 
+         this.states = ImmutableList.copyOf(list);

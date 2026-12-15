@@ -562,6 +562,19 @@
              if (itemstack.is(Items.ELYTRA) && ElytraItem.isFlyEnabled(itemstack)) {
                  flag = true;
                  int i = this.fallFlyTicks + 1;
+@@ -2767,8 +_,10 @@
+                     }
+                 }
+ 
+-                for (Entity entity1 : list) {
+-                    this.doPush(entity1);
++                int maxPushes = i > 0 ? Math.max(i, 24) : list.size();
++                int pushLimit = Math.min(list.size(), maxPushes);
++                for (int idx = 0; idx < pushLimit; idx++) {
++                    this.doPush(list.get(idx));
+                 }
+             }
+         }
 @@ -2979,8 +_,11 @@
  
      private void updatingUsingItem() {

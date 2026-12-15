@@ -1,5 +1,13 @@
 --- a/net/minecraft/server/level/ChunkMap.java
 +++ b/net/minecraft/server/level/ChunkMap.java
+@@ -115,6 +_,7 @@
+     public static final int FORCED_TICKET_LEVEL = ChunkLevel.byStatus(FullChunkStatus.ENTITY_TICKING);
+     private final Long2ObjectLinkedOpenHashMap<ChunkHolder> updatingChunkMap = new Long2ObjectLinkedOpenHashMap<>();
+     private volatile Long2ObjectLinkedOpenHashMap<ChunkHolder> visibleChunkMap = this.updatingChunkMap.clone();
++    private long lastIncrementalSaveKey = ChunkPos.INVALID_CHUNK_POS;
+     private final Long2ObjectLinkedOpenHashMap<ChunkHolder> pendingUnloads = new Long2ObjectLinkedOpenHashMap<>();
+     private final List<ChunkGenerationTask> pendingGenerationTasks = new ArrayList<>();
+     final ServerLevel level;
 @@ -395,6 +_,7 @@
                  this.modified = true;
              }
@@ -8,6 +16,41 @@
              return p_140179_;
          }
      }
+@@ -492,12 +_,29 @@
+         }
+ 
+         int l = 0;
+-        ObjectIterator<ChunkHolder> objectiterator = this.visibleChunkMap.values().iterator();
+-
+-        while (l < 20 && p_140354_.getAsBoolean() && objectiterator.hasNext()) {
+-            if (this.saveChunkIfNeeded(objectiterator.next())) {
+-                l++;
++        Long2ObjectLinkedOpenHashMap<ChunkHolder> visibleMap = this.visibleChunkMap;
++        if (!visibleMap.isEmpty()) {
++            it.unimi.dsi.fastutil.longs.LongBidirectionalIterator keyIterator = visibleMap.containsKey(this.lastIncrementalSaveKey)
++                ? visibleMap.keySet().iterator(this.lastIncrementalSaveKey)
++                : visibleMap.keySet().iterator();
++            int scanned = 0;
++            int maxScan = visibleMap.size();
++            while (l < 24 && scanned < maxScan && p_140354_.getAsBoolean()) {
++                if (!keyIterator.hasNext()) {
++                    keyIterator = visibleMap.keySet().iterator();
++                }
++                long key = keyIterator.nextLong();
++                this.lastIncrementalSaveKey = key;
++                scanned++;
++                ChunkHolder holder = visibleMap.get(key);
++                if (holder != null && this.saveChunkIfNeeded(holder)) {
++                    l++;
++                }
+             }
++        }
++        if (this.chunkSaveCooldowns.size() > 512 && p_140354_.getAsBoolean()) {
++            long now = System.currentTimeMillis();
++            this.chunkSaveCooldowns.long2LongEntrySet().removeIf(entry -> entry.getLongValue() <= now);
+         }
+     }
+ 
 @@ -510,6 +_,7 @@
                  if (this.pendingUnloads.remove(p_140182_, p_140183_) && chunkaccess != null) {
                      if (chunkaccess instanceof LevelChunk levelchunk) {

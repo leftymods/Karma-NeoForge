@@ -37,15 +37,82 @@
          }
      }
  
-@@ -221,7 +_,7 @@
+@@ -221,16 +_,70 @@
      ) {
          String s = Registries.elementsDirPath(p_321557_.key());
          FileToIdConverter filetoidconverter = FileToIdConverter.json(s);
 -        RegistryOps<JsonElement> registryops = RegistryOps.create(JsonOps.INSTANCE, p_321612_);
+-
+-        for (Entry<ResourceLocation, Resource> entry : filetoidconverter.listMatchingResources(p_321535_).entrySet()) {
 +        RegistryOps<JsonElement> registryops = new net.neoforged.neoforge.common.conditions.ConditionalOps<>(RegistryOps.create(JsonOps.INSTANCE, p_321612_), net.neoforged.neoforge.common.conditions.ICondition.IContext.TAGS_INVALID);
- 
-         for (Entry<ResourceLocation, Resource> entry : filetoidconverter.listMatchingResources(p_321535_).entrySet()) {
++
++        Decoder<Optional<E>> conditionalDecoder = net.neoforged.neoforge.common.conditions.ConditionalOps.createConditionalCodec(
++            net.neoforged.neoforge.common.util.NeoForgeExtraCodecs.decodeOnly(p_321820_)
++        );
++        Map<ResourceLocation, Resource> resources = filetoidconverter.listMatchingResources(p_321535_);
++        if (resources.size() >= 32) {
++            record RawEntry<E>(ResourceLocation location, ResourceKey<E> key, Resource resource, RegistrationInfo info, JsonElement json, Exception error) {}
++            List<RawEntry<E>> rawEntries = resources.entrySet().parallelStream().map(entry -> {
++                ResourceLocation resourcelocation = entry.getKey();
++                ResourceKey<E> resourcekey = ResourceKey.create(p_321557_.key(), filetoidconverter.fileToId(resourcelocation));
++                Resource resource = entry.getValue();
++                RegistrationInfo registrationinfo = REGISTRATION_INFO_CACHE.apply(resource.knownPackInfo());
++                try (Reader reader = resource.openAsReader()) {
++                    JsonElement jsonelement = JsonParser.parseReader(reader);
++                    return new RawEntry<>(resourcelocation, resourcekey, resource, registrationinfo, jsonelement, null);
++                } catch (Exception exception) {
++                    return new RawEntry<>(resourcelocation, resourcekey, resource, registrationinfo, null, exception);
++                }
++            }).toList();
++
++            for (RawEntry<E> raw : rawEntries) {
++                if (raw.error() != null) {
++                    p_321649_.put(
++                        raw.key(),
++                        new IllegalStateException(
++                            String.format(Locale.ROOT, "Failed to parse %s from pack %s", raw.location(), raw.resource().sourcePackId()), raw.error()
++                        )
++                    );
++                    continue;
++                }
++                try {
++                    DataResult<Optional<E>> dataresult = conditionalDecoder.parse(registryops, raw.json());
++                    Optional<E> candidate = dataresult.getOrThrow();
++                    candidate.ifPresentOrElse(
++                        e -> p_321557_.register(raw.key(), e, raw.info()),
++                        () -> LOGGER.debug("Skipping loading registry entry {} as its conditions were not met", raw.key())
++                    );
++                } catch (Exception exception) {
++                    p_321649_.put(
++                        raw.key(),
++                        new IllegalStateException(
++                            String.format(Locale.ROOT, "Failed to parse %s from pack %s", raw.location(), raw.resource().sourcePackId()), exception
++                        )
++                    );
++                }
++            }
++            return;
++        }
++
++        for (Entry<ResourceLocation, Resource> entry : resources.entrySet()) {
              ResourceLocation resourcelocation = entry.getKey();
+             ResourceKey<E> resourcekey = ResourceKey.create(p_321557_.key(), filetoidconverter.fileToId(resourcelocation));
+             Resource resource = entry.getValue();
+             RegistrationInfo registrationinfo = REGISTRATION_INFO_CACHE.apply(resource.knownPackInfo());
+ 
+-            try {
+-                loadElementFromResource(p_321557_, p_321820_, registryops, resourcekey, resource, registrationinfo);
++            try (Reader reader = resource.openAsReader()) {
++                JsonElement jsonelement = JsonParser.parseReader(reader);
++                DataResult<Optional<E>> dataresult = conditionalDecoder.parse(registryops, jsonelement);
++                Optional<E> candidate = dataresult.getOrThrow();
++                candidate.ifPresentOrElse(
++                    e -> p_321557_.register(resourcekey, e, registrationinfo),
++                    () -> LOGGER.debug("Skipping loading registry entry {} as its conditions were not met", resourcekey)
++                );
+             } catch (Exception exception) {
+                 p_321649_.put(
+                     resourcekey,
 @@ -304,13 +_,20 @@
          void apply(RegistryDataLoader.Loader<?> p_321864_, RegistryOps.RegistryInfoLookup p_321656_);
      }

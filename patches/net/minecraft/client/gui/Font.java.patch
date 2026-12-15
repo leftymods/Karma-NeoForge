@@ -1,11 +1,55 @@
 --- a/net/minecraft/client/gui/Font.java
 +++ b/net/minecraft/client/gui/Font.java
-@@ -327,6 +_,8 @@
-         return this.splitter;
+@@ -40,6 +_,10 @@
+     private final Function<ResourceLocation, FontSet> fonts;
+     final boolean filterFishyGlyphs;
+     private final StringSplitter splitter;
++    private static final int WIDTH_CACHE_MAX_SIZE = 1024;
++    private final it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap<String> widthCache = new it.unimi.dsi.fastutil.objects.Object2IntLinkedOpenHashMap<>(256);
++    @Nullable
++    private FontSet cachedDefaultFontSet;
+ 
+     public Font(Function<ResourceLocation, FontSet> p_243253_, boolean p_243245_) {
+         this.fonts = p_243253_;
+@@ -283,7 +_,32 @@
+         }
      }
  
-+    @Override public Font self() { return this; }
++    public void clearWidthCache() {
++        this.widthCache.clear();
++        this.cachedDefaultFontSet = null;
++    }
 +
+     public int width(String p_92896_) {
++        if (p_92896_ == null || p_92896_.isEmpty()) {
++            return 0;
++        }
++        if (p_92896_.length() <= 128 && com.mojang.blaze3d.systems.RenderSystem.isOnRenderThread()) {
++            FontSet currentDefault = this.getFontSet(Style.DEFAULT_FONT);
++            if (currentDefault != this.cachedDefaultFontSet) {
++                this.widthCache.clear();
++                this.cachedDefaultFontSet = currentDefault;
++            }
++            int cached = this.widthCache.getOrDefault(p_92896_, -1);
++            if (cached != -1) {
++                return cached;
++            }
++            int computed = Mth.ceil(this.splitter.stringWidth(p_92896_));
++            if (this.widthCache.size() >= WIDTH_CACHE_MAX_SIZE) {
++                this.widthCache.removeFirstInt();
++            }
++            this.widthCache.put(p_92896_, computed);
++            return computed;
++        }
+         return Mth.ceil(this.splitter.stringWidth(p_92896_));
+     }
+ 
+@@ -326,6 +_,8 @@
+     public StringSplitter getSplitter() {
+         return this.splitter;
+     }
++
++    @Override public Font self() { return this; }
+ 
      @OnlyIn(Dist.CLIENT)
      public static enum DisplayMode {
-         NORMAL,

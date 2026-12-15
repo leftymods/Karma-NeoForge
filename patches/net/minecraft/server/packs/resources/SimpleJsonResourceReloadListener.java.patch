@@ -1,11 +1,46 @@
 --- a/net/minecraft/server/packs/resources/SimpleJsonResourceReloadListener.java
 +++ b/net/minecraft/server/packs/resources/SimpleJsonResourceReloadListener.java
-@@ -49,4 +_,8 @@
+@@ -33,8 +_,31 @@
+ 
+     public static void scanDirectory(ResourceManager p_279308_, String p_279131_, Gson p_279261_, Map<ResourceLocation, JsonElement> p_279404_) {
+         FileToIdConverter filetoidconverter = FileToIdConverter.json(p_279131_);
+-
+-        for (Entry<ResourceLocation, Resource> entry : filetoidconverter.listMatchingResources(p_279308_).entrySet()) {
++        Map<ResourceLocation, Resource> matching = filetoidconverter.listMatchingResources(p_279308_);
++        if (matching.size() >= 64) {
++            record ParsedJson(ResourceLocation id, JsonElement element) {}
++            java.util.List<ParsedJson> parsed = matching.entrySet().parallelStream().map(entry -> {
++                ResourceLocation resourcelocation = entry.getKey();
++                ResourceLocation resourcelocation1 = filetoidconverter.fileToId(resourcelocation);
++                try (Reader reader = entry.getValue().openAsReader()) {
++                    JsonElement jsonelement = GsonHelper.fromJson(p_279261_, reader, JsonElement.class);
++                    return new ParsedJson(resourcelocation1, jsonelement);
++                } catch (IllegalArgumentException | IOException | JsonParseException jsonparseexception) {
++                    LOGGER.error("Couldn't parse data file {} from {}", resourcelocation1, resourcelocation, jsonparseexception);
++                    return null;
++                }
++            }).filter(java.util.Objects::nonNull).toList();
++
++            for (ParsedJson item : parsed) {
++                JsonElement jsonelement1 = p_279404_.put(item.id(), item.element());
++                if (jsonelement1 != null) {
++                    throw new IllegalStateException("Duplicate data file ignored with ID " + item.id());
++                }
++            }
++            return;
++        }
++
++        for (Entry<ResourceLocation, Resource> entry : matching.entrySet()) {
+             ResourceLocation resourcelocation = entry.getKey();
+             ResourceLocation resourcelocation1 = filetoidconverter.fileToId(resourcelocation);
+ 
+@@ -48,5 +_,9 @@
+                 LOGGER.error("Couldn't parse data file {} from {}", resourcelocation1, resourcelocation, jsonparseexception);
              }
          }
-     }
++    }
 +
 +    protected ResourceLocation getPreparedPath(ResourceLocation rl) {
 +        return rl.withPath(this.directory + "/" + rl.getPath() + ".json");
-+    }
+     }
  }

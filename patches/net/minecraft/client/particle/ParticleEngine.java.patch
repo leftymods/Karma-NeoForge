@@ -53,7 +53,7 @@
          return particleprovider == null
              ? null
              : particleprovider.createParticle(p_107396_, this.level, p_107397_, p_107398_, p_107399_, p_107400_, p_107401_, p_107402_);
-@@ -441,11 +_,20 @@
+@@ -441,18 +_,32 @@
          }
      }
  
@@ -63,6 +63,9 @@
 +    }
 +
 +    public void render(LightTexture p_107339_, Camera p_107340_, float p_107341_, @Nullable net.minecraft.client.renderer.culling.Frustum frustum, java.util.function.Predicate<ParticleRenderType> renderTypePredicate) {
++        if (this.particles.isEmpty()) {
++            return;
++        }
          p_107339_.turnOnLightLayer();
          RenderSystem.enableDepthTest();
 +        //TODO porting: is this even needed with the particle render order fix???
@@ -70,12 +73,14 @@
 +        RenderSystem.activeTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
  
 -        for (ParticleRenderType particlerendertype : RENDER_ORDER) {
-+        for (ParticleRenderType particlerendertype : this.particles.keySet()) { // Neo: allow custom IParticleRenderType's
+-            Queue<Particle> queue = this.particles.get(particlerendertype);
++        for (java.util.Map.Entry<ParticleRenderType, Queue<Particle>> entry : this.particles.entrySet()) { // Neo: allow custom IParticleRenderType's
++            ParticleRenderType particlerendertype = entry.getKey();
 +            if (particlerendertype == ParticleRenderType.NO_RENDER || !renderTypePredicate.test(particlerendertype)) continue;
-             Queue<Particle> queue = this.particles.get(particlerendertype);
++            Queue<Particle> queue = entry.getValue();
              if (queue != null && !queue.isEmpty()) {
                  RenderSystem.setShader(GameRenderer::getParticleShader);
-@@ -453,6 +_,7 @@
+                 Tesselator tesselator = Tesselator.getInstance();
                  BufferBuilder bufferbuilder = particlerendertype.begin(tesselator, this.textureManager);
                  if (bufferbuilder != null) {
                      for (Particle particle : queue) {

@@ -1,6 +1,6 @@
 --- a/net/minecraft/world/item/crafting/Ingredient.java
 +++ b/net/minecraft/world/item/crafting/Ingredient.java
-@@ -29,15 +_,54 @@
+@@ -29,15 +_,56 @@
  
  public final class Ingredient implements Predicate<ItemStack> {
      public static final Ingredient EMPTY = new Ingredient(Stream.empty());
@@ -33,6 +33,8 @@
      @Nullable
      private ItemStack[] itemStacks;
      @Nullable
++    private it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<net.minecraft.world.item.Item> cachedMatchingItems;
++    @Nullable
      private IntList stackingIds;
 -    public static final Codec<Ingredient> CODEC = codec(true);
 -    public static final Codec<Ingredient> CODEC_NONEMPTY = codec(false);
@@ -59,7 +61,7 @@
  
      private Ingredient(Stream<? extends Ingredient.Value> p_43907_) {
          this.values = p_43907_.toArray(Ingredient.Value[]::new);
-@@ -47,9 +_,19 @@
+@@ -47,9 +_,20 @@
          this.values = p_301044_;
      }
  
@@ -71,6 +73,7 @@
      public ItemStack[] getItems() {
          if (this.itemStacks == null) {
 -            this.itemStacks = Arrays.stream(this.values).flatMap(p_43916_ -> p_43916_.getItems().stream()).distinct().toArray(ItemStack[]::new);
++            this.cachedMatchingItems = null;
 +            // Neo: vanilla used Stream.distinct() here which has basically no effect as ItemStack does not override hashCode() and equals().
 +            // Using ItemStackLinkedSet::createTypeAndComponentsSet instead for a real distinct result.
 +            final Stream<ItemStack> stream = this.customIngredient == null
@@ -80,7 +83,7 @@
          }
  
          return this.itemStacks;
-@@ -58,6 +_,8 @@
+@@ -58,10 +_,26 @@
      public boolean test(@Nullable ItemStack p_43914_) {
          if (p_43914_ == null) {
              return false;
@@ -88,7 +91,26 @@
 +            return this.customIngredient.test(p_43914_);
          } else if (this.isEmpty()) {
              return p_43914_.isEmpty();
++        } else if (p_43914_.isEmpty()) {
++            return false;
          } else {
+-            for (ItemStack itemstack : this.getItems()) {
++            ItemStack[] items = this.getItems();
++            if (items.length > 4) {
++                it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<net.minecraft.world.item.Item> matching = this.cachedMatchingItems;
++                if (matching == null) {
++                    matching = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>(items.length);
++                    for (ItemStack itemstack : items) {
++                        matching.add(itemstack.getItem());
++                    }
++                    this.cachedMatchingItems = matching;
++                }
++                return matching.contains(p_43914_.getItem());
++            }
++            for (ItemStack itemstack : items) {
+                 if (itemstack.is(p_43914_.getItem())) {
+                     return true;
+                 }
 @@ -86,13 +_,65 @@
          return this.stackingIds;
      }
