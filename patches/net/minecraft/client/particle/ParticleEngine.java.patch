@@ -1,5 +1,14 @@
 --- a/net/minecraft/client/particle/ParticleEngine.java
 +++ b/net/minecraft/client/particle/ParticleEngine.java
+@@ -72,7 +_,7 @@
+     private static final Logger LOGGER = LogUtils.getLogger();
+     private static final FileToIdConverter PARTICLE_LISTER = FileToIdConverter.json("particles");
+     private static final ResourceLocation PARTICLES_ATLAS_INFO = ResourceLocation.withDefaultNamespace("particles");
+-    private static final int MAX_PARTICLES_PER_LAYER = 16384;
++    private static final int MAX_PARTICLES_PER_LAYER = 4096;
+     private static final List<ParticleRenderType> RENDER_ORDER = ImmutableList.of(
+         ParticleRenderType.TERRAIN_SHEET,
+         ParticleRenderType.PARTICLE_SHEET_OPAQUE,
 @@ -81,11 +_,11 @@
          ParticleRenderType.CUSTOM
      );
@@ -53,7 +62,7 @@
          return particleprovider == null
              ? null
              : particleprovider.createParticle(p_107396_, this.level, p_107397_, p_107398_, p_107399_, p_107400_, p_107401_, p_107402_);
-@@ -441,18 +_,32 @@
+@@ -441,18 +_,44 @@
          }
      }
  
@@ -83,7 +92,19 @@
                  Tesselator tesselator = Tesselator.getInstance();
                  BufferBuilder bufferbuilder = particlerendertype.begin(tesselator, this.textureManager);
                  if (bufferbuilder != null) {
++                    int fps = net.minecraft.client.Minecraft.getInstance().getFps();
++                    boolean cullDistant = fps > 0 && fps < 68;
++                    net.minecraft.world.phys.Vec3 camPos = p_107340_.getPosition();
++                    double camX = camPos.x;
++                    double camY = camPos.y;
++                    double camZ = camPos.z;
                      for (Particle particle : queue) {
++                        if (cullDistant) {
++                            double dx = particle.x - camX;
++                            double dy = particle.y - camY;
++                            double dz = particle.z - camZ;
++                            if (dx * dx + dy * dy + dz * dz > 1024.0) continue;
++                        }
 +                        if (frustum != null && !frustum.isVisible(particle.getRenderBoundingBox(p_107341_))) continue;
                          try {
                              particle.render(bufferbuilder, p_107340_, p_107341_);

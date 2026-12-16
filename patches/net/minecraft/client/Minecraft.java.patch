@@ -231,6 +231,25 @@
              this.screen = p_91153_;
              if (this.screen != null) {
                  this.screen.added();
+@@ -1132,7 +_,17 @@
+         int i = this.timer.advanceTime(Util.getMillis(), p_91384_);
+         if (p_91384_) {
+             this.profiler.push("scheduledExecutables");
+-            this.runAllTasks();
++            if (this.level != null && this.screen == null && this.overlay == null) {
++                long taskDeadline = Util.getNanos() + 4_500_000L;
++                int drained = 0;
++                while (this.pollTask()) {
++                    if (++drained >= 8 && Util.getNanos() >= taskDeadline) {
++                        break;
++                    }
++                }
++            } else {
++                this.runAllTasks();
++            }
+             this.profiler.pop();
+             this.profiler.push("tick");
+ 
 @@ -1170,9 +_,11 @@
          this.mouseHandler.handleAccumulatedMovement();
          this.profiler.pop();

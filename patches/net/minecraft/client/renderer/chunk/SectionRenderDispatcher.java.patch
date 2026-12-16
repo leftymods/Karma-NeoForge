@@ -95,11 +95,11 @@
 +            }
 +            return;
 +        }
-+        long deadline = Util.getNanos() + 4_000_000L;
++        long deadline = Util.getNanos() + 2_000_000L;
 +        int uploaded = 0;
          Runnable runnable;
 -        while ((runnable = this.toUpload.poll()) != null) {
-+        while ((uploaded < 16 || Util.getNanos() < deadline) && (runnable = this.toUpload.poll()) != null) {
++        while ((uploaded < 4 || Util.getNanos() < deadline) && (runnable = this.toUpload.poll()) != null) {
              runnable.run();
 +            uploaded++;
          }

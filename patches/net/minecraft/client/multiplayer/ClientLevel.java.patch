@@ -74,6 +74,27 @@
      }
  
      public void removeEntity(int p_171643_, Entity.RemovalReason p_171644_) {
+@@ -358,8 +_,10 @@
+         RandomSource randomsource = RandomSource.create();
+         Block block = this.getMarkerParticleTarget();
+         BlockPos.MutableBlockPos blockpos$mutableblockpos = new BlockPos.MutableBlockPos();
++        int fps = this.minecraft.getFps();
++        int iterations = (fps > 0 && fps < 68) ? 250 : 500;
+ 
+-        for (int j = 0; j < 667; j++) {
++        for (int j = 0; j < iterations; j++) {
+             this.doAnimateTick(p_104785_, p_104786_, p_104787_, 16, randomsource, block, blockpos$mutableblockpos);
+             this.doAnimateTick(p_104785_, p_104786_, p_104787_, 32, randomsource, block, blockpos$mutableblockpos);
+         }
+@@ -387,7 +_,7 @@
+         p_233619_.set(i, j, k);
+         BlockState blockstate = this.getBlockState(p_233619_);
+         blockstate.getBlock().animateTick(blockstate, this, p_233619_, p_233617_);
+-        FluidState fluidstate = this.getFluidState(p_233619_);
++        FluidState fluidstate = blockstate.getFluidState();
+         if (!fluidstate.isEmpty()) {
+             fluidstate.animateTick(this, p_233619_, p_233617_);
+             ParticleOptions particleoptions = fluidstate.getDripParticle();
 @@ -502,6 +_,13 @@
          float p_263349_,
          long p_263408_

@@ -4,7 +4,7 @@
                      }
                  };
                  forkjoinworkerthread.setName("Worker-" + p_137478_ + "-" + atomicinteger.getAndIncrement());
-+                forkjoinworkerthread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
++                forkjoinworkerthread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.MIN_PRIORITY + 1));
                  return forkjoinworkerthread;
              }, Util::onThreadException, true);
          }

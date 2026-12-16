@@ -33,8 +33,8 @@
      public PlayerChunkSender(boolean p_294754_) {
          this.memoryConnection = p_294754_;
 +        if (p_294754_) {
-+            this.desiredChunksPerTick = 32.0F;
-+            this.maxUnacknowledgedBatches = 16;
++            this.desiredChunksPerTick = 12.0F;
++            this.maxUnacknowledgedBatches = 10;
 +        }
      }
  
@@ -99,20 +99,21 @@
          }
  
          return list;
-@@ -109,12 +_,13 @@
+@@ -109,12 +_,14 @@
  
      public void onChunkBatchReceivedByClient(float p_294462_) {
          this.unacknowledgedBatches--;
 -        this.desiredChunksPerTick = Double.isNaN((double)p_294462_) ? 0.01F : Mth.clamp(p_294462_, 0.01F, 64.0F);
-+        float floor = this.memoryConnection ? 16.0F : 4.0F;
-+        this.desiredChunksPerTick = Double.isNaN((double)p_294462_) ? floor : Mth.clamp(p_294462_, floor, 64.0F);
++        float floor = this.memoryConnection ? 8.0F : 4.0F;
++        float ceiling = this.memoryConnection ? 16.0F : 64.0F;
++        this.desiredChunksPerTick = Double.isNaN((double)p_294462_) ? floor : Mth.clamp(p_294462_, floor, ceiling);
          if (this.unacknowledgedBatches == 0) {
 -            this.batchQuota = 1.0F;
 +            this.batchQuota = Math.max(this.batchQuota, floor);
          }
  
 -        this.maxUnacknowledgedBatches = 10;
-+        this.maxUnacknowledgedBatches = this.memoryConnection ? 16 : 12;
++        this.maxUnacknowledgedBatches = this.memoryConnection ? 10 : 12;
      }
  
      public boolean isPending(long p_296128_) {
