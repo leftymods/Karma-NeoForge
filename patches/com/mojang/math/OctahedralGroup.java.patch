@@ -1,0 +1,38 @@
+--- a/com/mojang/math/OctahedralGroup.java
++++ b/com/mojang/math/OctahedralGroup.java
+@@ -67,7 +_,7 @@
+     private final Matrix3f transformation;
+     private final String name;
+     @Nullable
+-    private Map<Direction, Direction> rotatedDirections;
++    private volatile Map<Direction, Direction> rotatedDirections;
+     private final boolean invertX;
+     private final boolean invertY;
+     private final boolean invertZ;
+@@ -135,8 +_,9 @@
+     }
+ 
+     public Direction rotate(Direction p_56529_) {
+-        if (this.rotatedDirections == null) {
+-            this.rotatedDirections = Maps.newEnumMap(Direction.class);
++        Map<Direction, Direction> rotated = this.rotatedDirections;
++        if (rotated == null) {
++            rotated = Maps.newEnumMap(Direction.class);
+             Direction.Axis[] adirection$axis = Direction.Axis.values();
+ 
+             for (Direction direction : Direction.values()) {
+@@ -145,11 +_,12 @@
+                 Direction.Axis direction$axis1 = adirection$axis[this.permutation.permutation(direction$axis.ordinal())];
+                 Direction.AxisDirection direction$axisdirection1 = this.inverts(direction$axis1) ? direction$axisdirection.opposite() : direction$axisdirection;
+                 Direction direction1 = Direction.fromAxisAndDirection(direction$axis1, direction$axisdirection1);
+-                this.rotatedDirections.put(direction, direction1);
++                rotated.put(direction, direction1);
+             }
++            this.rotatedDirections = rotated;
+         }
+ 
+-        return this.rotatedDirections.get(p_56529_);
++        return rotated.get(p_56529_);
+     }
+ 
+     public boolean inverts(Direction.Axis p_56527_) {
