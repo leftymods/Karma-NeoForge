@@ -11,7 +11,7 @@
  import java.util.Comparator;
  import java.util.List;
  import java.util.Objects;
-@@ -22,16 +_,16 @@
+@@ -22,19 +_,23 @@
  
  public class PlayerChunkSender {
      private static final Logger LOGGER = LogUtils.getLogger();
@@ -32,6 +32,13 @@
  
      public PlayerChunkSender(boolean p_294754_) {
          this.memoryConnection = p_294754_;
++        if (p_294754_) {
++            this.desiredChunksPerTick = 32.0F;
++            this.maxUnacknowledgedBatches = 16;
++        }
+     }
+ 
+     public void markChunkPendingToSend(LevelChunk p_296454_) {
 @@ -74,34 +_,36 @@
      }
  
@@ -92,3 +99,20 @@
          }
  
          return list;
+@@ -109,12 +_,13 @@
+ 
+     public void onChunkBatchReceivedByClient(float p_294462_) {
+         this.unacknowledgedBatches--;
+-        this.desiredChunksPerTick = Double.isNaN((double)p_294462_) ? 0.01F : Mth.clamp(p_294462_, 0.01F, 64.0F);
++        float floor = this.memoryConnection ? 16.0F : 4.0F;
++        this.desiredChunksPerTick = Double.isNaN((double)p_294462_) ? floor : Mth.clamp(p_294462_, floor, 64.0F);
+         if (this.unacknowledgedBatches == 0) {
+-            this.batchQuota = 1.0F;
++            this.batchQuota = Math.max(this.batchQuota, floor);
+         }
+ 
+-        this.maxUnacknowledgedBatches = 10;
++        this.maxUnacknowledgedBatches = this.memoryConnection ? 16 : 12;
+     }
+ 
+     public boolean isPending(long p_296128_) {

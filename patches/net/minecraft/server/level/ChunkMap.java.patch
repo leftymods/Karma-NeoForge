@@ -27,6 +27,15 @@
      private final Long2ObjectLinkedOpenHashMap<ChunkHolder> pendingUnloads = new Long2ObjectLinkedOpenHashMap<>();
      private final List<ChunkGenerationTask> pendingGenerationTasks = new ArrayList<>();
      final ServerLevel level;
+@@ -136,7 +_,7 @@
+     private final String storageName;
+     private final PlayerMap playerMap = new PlayerMap();
+     private final Int2ObjectMap<ChunkMap.TrackedEntity> entityMap = new Int2ObjectOpenHashMap<>();
+-    private final Long2ByteMap chunkTypeCache = new Long2ByteOpenHashMap();
++    private final Long2ByteMap chunkTypeCache = it.unimi.dsi.fastutil.longs.Long2ByteMaps.synchronize(new Long2ByteOpenHashMap());
+     private final Long2LongMap chunkSaveCooldowns = new Long2LongOpenHashMap();
+     private final Queue<Runnable> unloadQueue = Queues.newConcurrentLinkedQueue();
+     private int serverViewDistance;
 @@ -395,6 +_,7 @@
                  this.modified = true;
              }
@@ -88,6 +97,31 @@
                      this.lightEngine.updateChunkStatus(chunkaccess.getPos());
                      this.lightEngine.tryScheduleUpdate();
                      this.progressListener.onStatusChange(chunkaccess.getPos(), null);
+@@ -548,16 +_,17 @@
+                 }
+ 
+                 return flag;
+-            })).thenApplyAsync(p_351774_ -> {
+-            this.level.getProfiler().incrementCounter("chunkLoad");
+-            if (p_351774_.isPresent()) {
++            })).thenCompose(p_351774_ -> {
++            if (p_351774_.isEmpty()) {
++                return CompletableFuture.completedFuture(this.createEmptyChunk(p_140418_));
++            }
++            return CompletableFuture.supplyAsync(() -> {
++                this.level.getProfiler().incrementCounter("chunkLoad");
+                 ChunkAccess chunkaccess = ChunkSerializer.read(this.level, this.poiManager, this.storageInfo(), p_140418_, p_351774_.get());
+                 this.markPosition(p_140418_, chunkaccess.getPersistedStatus().getChunkType());
+                 return chunkaccess;
+-            } else {
+-                return this.createEmptyChunk(p_140418_);
+-            }
+-        }, this.mainThreadExecutor).exceptionallyAsync(p_329919_ -> this.handleChunkLoadFailure(p_329919_, p_140418_), this.mainThreadExecutor);
++            }, this.mainThreadExecutor);
++        }).exceptionallyAsync(p_329919_ -> this.handleChunkLoadFailure(p_329919_, p_140418_), this.mainThreadExecutor);
+     }
+ 
+     private static boolean isChunkDataValid(CompoundTag p_214941_) {
 @@ -609,6 +_,89 @@
          p_347698_.decreaseGenerationRefCount();
      }

@@ -1,0 +1,78 @@
+--- a/net/minecraft/util/ThreadingDetector.java
++++ b/net/minecraft/util/ThreadingDetector.java
+@@ -3,9 +_,7 @@
+ import com.mojang.logging.LogUtils;
+ import java.util.Arrays;
+ import java.util.Objects;
+-import java.util.concurrent.Semaphore;
+-import java.util.concurrent.locks.Lock;
+-import java.util.concurrent.locks.ReentrantLock;
++import java.util.concurrent.atomic.AtomicReference;
+ import java.util.stream.Collectors;
+ import java.util.stream.Stream;
+ import javax.annotation.Nullable;
+@@ -17,57 +_,24 @@
+ public class ThreadingDetector {
+     private static final Logger LOGGER = LogUtils.getLogger();
+     private final String name;
+-    private final Semaphore lock = new Semaphore(1);
+-    private final Lock stackTraceLock = new ReentrantLock();
+-    @Nullable
+-    private volatile Thread threadThatFailedToAcquire;
+-    @Nullable
+-    private volatile ReportedException fullException;
++    private final AtomicReference<Thread> owner = new AtomicReference<>();
+ 
+     public ThreadingDetector(String p_199415_) {
+         this.name = p_199415_;
+     }
+ 
+     public void checkAndLock() {
+-        boolean flag = false;
+-
+-        try {
+-            this.stackTraceLock.lock();
+-            if (!this.lock.tryAcquire()) {
+-                this.threadThatFailedToAcquire = Thread.currentThread();
+-                flag = true;
+-                this.stackTraceLock.unlock();
+-
+-                try {
+-                    this.lock.acquire();
+-                } catch (InterruptedException interruptedexception) {
+-                    Thread.currentThread().interrupt();
+-                }
+-
+-                throw this.fullException;
+-            }
+-        } finally {
+-            if (!flag) {
+-                this.stackTraceLock.unlock();
++        Thread current = Thread.currentThread();
++        if (!this.owner.compareAndSet(null, current)) {
++            Thread existing = this.owner.get();
++            if (existing != current) {
++                throw makeThreadingException(this.name, existing);
+             }
+         }
+     }
+ 
+     public void checkAndUnlock() {
+-        try {
+-            this.stackTraceLock.lock();
+-            Thread thread = this.threadThatFailedToAcquire;
+-            if (thread != null) {
+-                ReportedException reportedexception = makeThreadingException(this.name, thread);
+-                this.fullException = reportedexception;
+-                this.lock.release();
+-                throw reportedexception;
+-            }
+-
+-            this.lock.release();
+-        } finally {
+-            this.stackTraceLock.unlock();
+-        }
++        this.owner.lazySet(null);
+     }
+ 
+     public static ReportedException makeThreadingException(String p_199418_, @Nullable Thread p_199419_) {
