@@ -44,12 +44,35 @@
  
              for (ChunkHolder chunkholder : this.chunkMap.getChunks()) {
                  LevelChunk levelchunk = chunkholder.getTickingChunk();
-@@ -353,16 +_,24 @@
+@@ -342,27 +_,42 @@
+ 
+             if (this.level.tickRateManager().runsNormally()) {
+                 profilerfiller.popPush("naturalSpawnCount");
+-                int l = this.distanceManager.getNaturalSpawnChunkCount();
+-                NaturalSpawner.SpawnState naturalspawner$spawnstate = NaturalSpawner.createState(
+-                    l, this.level.getAllEntities(), this::getFullChunk, new LocalMobCapCalculator(this.chunkMap)
+-                );
+-                this.lastSpawnState = naturalspawner$spawnstate;
++                // Overloaded servers already skip natural spawning on odd ticks. Do not scan
++                // every entity for a spawn state that cannot be consumed during that tick.
++                boolean evenTick = (this.level.getGameTime() & 1L) == 0L;
++                boolean prepareSpawns = evenTick || !(this.level.getServer().isTickOverBudget(36_000_000L) || this.level.getServer().isServerOverloaded());
++                NaturalSpawner.SpawnState naturalspawner$spawnstate = null;
++                if (prepareSpawns) {
++                    int l = this.distanceManager.getNaturalSpawnChunkCount();
++                    naturalspawner$spawnstate = NaturalSpawner.createState(
++                        l, this.level.getAllEntities(), this::getFullChunk, new LocalMobCapCalculator(this.chunkMap)
++                    );
++                    this.lastSpawnState = naturalspawner$spawnstate;
++                }
+                 profilerfiller.popPush("spawnAndTick");
+                 boolean flag1 = this.level.getGameRules().getBoolean(GameRules.RULE_DOMOBSPAWNING);
+                 Util.shuffle(list, this.level.random);
                  int k = this.level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING);
                  boolean flag = this.level.getLevelData().getGameTime() % 400L == 0L;
  
 +                boolean serverOverloaded = this.level.getServer().isTickOverBudget(36_000_000L) || this.level.getServer().isServerOverloaded();
-+                boolean allowSpawningThisTick = !serverOverloaded || (this.level.getGameTime() & 1L) == 0L;
++                boolean allowSpawningThisTick = naturalspawner$spawnstate != null && (!serverOverloaded || evenTick);
 +                boolean skipRandomTicks = serverOverloaded && this.level.getServer().isTickOverBudget(40_000_000L);
 +                int chunkIter = 0;
                  for (ServerChunkCache.ChunkAndHolder serverchunkcache$chunkandholder : list) {

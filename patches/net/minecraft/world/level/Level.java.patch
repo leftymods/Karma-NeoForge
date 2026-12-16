@@ -81,7 +81,7 @@
      }
  
      public void updateNeighborsAtExceptFromFacing(BlockPos p_46591_, Block p_46592_, Direction p_46593_) {
-@@ -489,10 +_,32 @@
+@@ -489,39 +_,79 @@
          (this.tickingBlockEntities ? this.pendingBlockEntityTickers : this.blockEntityTickers).add(p_151526_);
      }
  
@@ -114,7 +114,46 @@
          if (!this.pendingBlockEntityTickers.isEmpty()) {
              this.blockEntityTickers.addAll(this.pendingBlockEntityTickers);
              this.pendingBlockEntityTickers.clear();
-@@ -516,12 +_,19 @@
+         }
+ 
+-        Iterator<TickingBlockEntity> iterator = this.blockEntityTickers.iterator();
++        // Compact in order. Removing each unloaded ticker separately shifts the whole tail every time.
+         boolean flag = this.tickRateManager().runsNormally();
+-
+-        while (iterator.hasNext()) {
+-            TickingBlockEntity tickingblockentity = iterator.next();
+-            if (tickingblockentity.isRemoved()) {
+-                iterator.remove();
+-            } else if (flag && this.shouldTickBlocksAt(tickingblockentity.getPos())) {
+-                tickingblockentity.tick();
+-            }
+-        }
+-
+-        this.tickingBlockEntities = false;
++        int read = 0;
++        int kept = 0;
++        try {
++            int size = this.blockEntityTickers.size();
++            while (read < size) {
++                TickingBlockEntity tickingblockentity = this.blockEntityTickers.get(read);
++                if (tickingblockentity.isRemoved()) {
++                    read++;
++                    continue;
++                }
++                if (kept != read) this.blockEntityTickers.set(kept, tickingblockentity);
++                kept++;
++                read++;
++                if (flag && this.shouldTickBlocksAt(tickingblockentity.getPos())) {
++                    tickingblockentity.tick();
++                }
++            }
++        } finally {
++            // Keep the unprocessed tail intact if a mod throws.
++            if (kept < read) this.blockEntityTickers.subList(kept, read).clear();
++            this.tickingBlockEntities = false;
++        }
+         profilerfiller.pop();
+     }
  
      public <T extends Entity> void guardEntityTick(Consumer<T> p_46654_, T p_46655_) {
          try {
@@ -256,11 +295,10 @@
      public final boolean isDebug() {
          return this.isDebug;
      }
-@@ -1118,5 +_,38 @@
-         public String getSerializedName() {
+@@ -1119,4 +_,37 @@
              return this.id;
          }
-+    }
+     }
 +
 +    // Neo: Variable day time code
 +
@@ -293,5 +331,5 @@
 +        long result = (long)dayTimeStep;
 +        setDayTimeFraction(dayTimeStep - result);
 +        return result;
-     }
++    }
  }

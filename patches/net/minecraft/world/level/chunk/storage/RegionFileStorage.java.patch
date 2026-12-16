@@ -19,13 +19,31 @@
                  this.regionCache.removeLast().close();
              }
  
-@@ -101,6 +_,9 @@
-     public void flush() throws IOException {
-         for (RegionFile regionfile : this.regionCache.values()) {
-             regionfile.flush();
-+        }
-+        while (this.regionCache.size() > IDLE_TRIM_TARGET) {
-+            this.regionCache.removeLast().close();
-         }
+@@ -47,11 +_,14 @@
      }
  
+     @Nullable
++    DataInputStream openChunkInput(ChunkPos pos) throws IOException {
++        return this.getRegionFile(pos).getChunkDataInputStream(pos);
++    }
++
++    @Nullable
+     public CompoundTag read(ChunkPos p_63707_) throws IOException {
+-        RegionFile regionfile = this.getRegionFile(p_63707_);
+-
+         CompoundTag compoundtag;
+-        try (DataInputStream datainputstream = regionfile.getChunkDataInputStream(p_63707_)) {
++        try (DataInputStream datainputstream = this.openChunkInput(p_63707_)) {
+             if (datainputstream == null) {
+                 return null;
+             }
+@@ -102,6 +_,9 @@
+         for (RegionFile regionfile : this.regionCache.values()) {
+             regionfile.flush();
+         }
++        while (this.regionCache.size() > IDLE_TRIM_TARGET) {
++            this.regionCache.removeLast().close();
++        }
+     }
+ 
+     public RegionStorageInfo info() {

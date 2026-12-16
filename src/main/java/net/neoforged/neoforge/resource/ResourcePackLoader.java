@@ -6,7 +6,6 @@
 package net.neoforged.neoforge.resource;
 
 import com.google.common.collect.Sets;
-import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import java.io.IOException;
@@ -63,7 +62,8 @@ public class ResourcePackLoader {
     private static final PackSelectionConfig MOD_PACK_SELECTION_CONFIG = new PackSelectionConfig(false, Pack.Position.TOP, false);
 
     public static Optional<Pack.ResourcesSupplier> getPackFor(String modId) {
-        return Optional.ofNullable(ModList.get().getModFileById(modId)).map(IModFileInfo::getFile).map(mf -> modResourcePacks.get(mf));
+        findResourcePacks();
+        return Optional.ofNullable(ModList.get().getModFileById(modId)).map(IModFileInfo::getFile).map(modResourcePacks::get);
     }
 
     public static void populatePackRepository(PackRepository resourcePacks, PackType packType, boolean trusted) {
@@ -78,8 +78,7 @@ public class ResourcePackLoader {
         if (modResourcePacks == null) {
             modResourcePacks = ModList.get().getModFiles().stream()
                     .filter(mf -> mf.requiredLanguageLoaders().stream().noneMatch(ls -> ls.languageName().equals("minecraft")))
-                    .map(mf -> Pair.of(mf, createPackForMod(mf)))
-                    .collect(Collectors.toMap(p -> p.getFirst().getFile(), Pair::getSecond, (u, v) -> {
+                    .collect(Collectors.toMap(IModFileInfo::getFile, ResourcePackLoader::createPackForMod, (u, v) -> {
                         throw new IllegalStateException(String.format(Locale.ENGLISH, "Duplicate key %s", u));
                     }, LinkedHashMap::new));
         }
@@ -94,7 +93,7 @@ public class ResourcePackLoader {
         for (Map.Entry<IModFile, Pack.ResourcesSupplier> e : modResourcePacks.entrySet()) {
             IModInfo mod = e.getKey().getModInfos().get(0);
             if ("minecraft".equals(mod.getModId())) continue; // skip the minecraft "mod"
-            final String name = "mod/" + e.getKey().getModInfos().stream().map(IModInfo::getModId).collect(Collectors.joining(","));
+            final String name = getPackId(e.getKey());
             final String version = e.getKey().getModInfos().stream().map(IModInfo::getVersion).map(ArtifactVersion::toString).collect(Collectors.joining(","));
             final String packName = e.getKey().getFileName();
 
@@ -160,17 +159,18 @@ public class ResourcePackLoader {
     private static Pack.Metadata readMeta(PackType type, PackLocationInfo location, Pack.ResourcesSupplier resources) throws IOException {
         final int currentVersion = SharedConstants.getCurrentVersion().getPackVersion(type);
         try (final PackResources primaryResources = resources.openPrimary(location)) {
-            final PackMetadataSection metadata = primaryResources.getMetadataSection(OPTIONAL_FORMAT);
+            var reader = PackMetadataReader.open(primaryResources);
+            final PackMetadataSection metadata = reader.get(OPTIONAL_FORMAT);
 
-            final FeatureFlagSet flags = Optional.ofNullable(primaryResources.getMetadataSection(FeatureFlagsMetadataSection.TYPE))
+            final FeatureFlagSet flags = Optional.ofNullable(reader.get(FeatureFlagsMetadataSection.TYPE))
                     .map(FeatureFlagsMetadataSection::flags)
                     .orElse(FeatureFlagSet.of());
 
-            final List<String> vanillaOverlays = Optional.ofNullable(primaryResources.getMetadataSection(OverlayMetadataSection.TYPE))
+            final List<String> vanillaOverlays = Optional.ofNullable(reader.get(OverlayMetadataSection.TYPE))
                     .map(section -> section.overlaysForVersion(currentVersion))
                     .orElse(List.of());
 
-            final List<String> neoOverlays = Optional.ofNullable(primaryResources.getMetadataSection(OverlayMetadataSection.NEOFORGE_TYPE))
+            final List<String> neoOverlays = Optional.ofNullable(reader.get(OverlayMetadataSection.NEOFORGE_TYPE))
                     .map(section -> section.overlaysForVersion(currentVersion))
                     .orElse(List.of());
 
@@ -208,13 +208,18 @@ public class ResourcePackLoader {
         return new PathPackResources.PathResourcesSupplier(mf.getFile().getSecureJar().getRootPath());
     }
 
+    private static String getPackId(IModFile file) {
+        var mods = file.getModInfos();
+        if (mods.size() == 1) return "mod/" + mods.getFirst().getModId();
+        return "mod/" + mods.stream().map(IModInfo::getModId).collect(Collectors.joining(","));
+    }
+
     public static List<String> getPackNames(PackType packType) {
-        List<String> ids = new ArrayList<>();
-        ids.addAll(ModList.get().getModFiles().stream().filter(packType == PackType.CLIENT_RESOURCES ? IModFileInfo::showAsResourcePack : IModFileInfo::showAsDataPack)
+        List<String> ids = ModList.get().getModFiles().stream().filter(packType == PackType.CLIENT_RESOURCES ? IModFileInfo::showAsResourcePack : IModFileInfo::showAsDataPack)
                 .filter(mf -> mf.requiredLanguageLoaders().stream().noneMatch(ls -> ls.languageName().equals("minecraft")))
                 .map(IModFileInfo::getFile)
-                .map(mf -> "mod/" + mf.getModInfos().stream().map(IModInfo::getModId).collect(Collectors.joining()))
-                .toList());
+                .map(ResourcePackLoader::getPackId)
+                .collect(Collectors.toCollection(ArrayList::new));
         ids.add(packType == PackType.CLIENT_RESOURCES ? MOD_RESOURCES_ID : MOD_DATA_ID);
         return ids;
     }

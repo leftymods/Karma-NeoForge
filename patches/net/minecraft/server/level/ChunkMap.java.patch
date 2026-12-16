@@ -1,24 +1,5 @@
 --- a/net/minecraft/server/level/ChunkMap.java
 +++ b/net/minecraft/server/level/ChunkMap.java
-@@ -25,6 +_,7 @@
- import java.io.Writer;
- import java.nio.file.Path;
- import java.util.ArrayList;
-+import java.util.Arrays;
- import java.util.HashMap;
- import java.util.List;
- import java.util.Locale;
-@@ -38,8 +_,10 @@
- import java.util.concurrent.CompletionException;
- import java.util.concurrent.Executor;
- import java.util.concurrent.atomic.AtomicInteger;
-+import java.util.concurrent.locks.ReentrantLock;
- import java.util.function.BooleanSupplier;
- import java.util.function.Consumer;
-+import java.util.function.Function;
- import java.util.function.IntFunction;
- import java.util.function.IntSupplier;
- import java.util.function.Supplier;
 @@ -115,6 +_,7 @@
      public static final int FORCED_TICKET_LEVEL = ChunkLevel.byStatus(FullChunkStatus.ENTITY_TICKING);
      private final Long2ObjectLinkedOpenHashMap<ChunkHolder> updatingChunkMap = new Long2ObjectLinkedOpenHashMap<>();
@@ -44,7 +25,7 @@
              return p_140179_;
          }
      }
-@@ -492,12 +_,29 @@
+@@ -492,13 +_,27 @@
          }
  
          int l = 0;
@@ -53,6 +34,8 @@
 -        while (l < 20 && p_140354_.getAsBoolean() && objectiterator.hasNext()) {
 -            if (this.saveChunkIfNeeded(objectiterator.next())) {
 -                l++;
+-            }
+-        }
 +        Long2ObjectLinkedOpenHashMap<ChunkHolder> visibleMap = this.visibleChunkMap;
 +        if (!visibleMap.isEmpty()) {
 +            it.unimi.dsi.fastutil.longs.LongBidirectionalIterator keyIterator = visibleMap.containsKey(this.lastIncrementalSaveKey)
@@ -71,15 +54,13 @@
 +                if (holder != null && this.saveChunkIfNeeded(holder)) {
 +                    l++;
 +                }
-             }
++            }
 +        }
-+        if (this.chunkSaveCooldowns.size() > 512 && p_140354_.getAsBoolean()) {
-+            long now = System.currentTimeMillis();
-+            this.chunkSaveCooldowns.long2LongEntrySet().removeIf(entry -> entry.getLongValue() <= now);
-         }
++        // Cooldowns are checked on save and removed on unload. Avoid scanning all loaded chunks every tick.
      }
  
-@@ -510,6 +_,7 @@
+     private void scheduleUnload(long p_140182_, ChunkHolder p_140183_) {
+@@ -510,12 +_,16 @@
                  if (this.pendingUnloads.remove(p_140182_, p_140183_) && chunkaccess != null) {
                      if (chunkaccess instanceof LevelChunk levelchunk) {
                          levelchunk.setLoaded(false);
@@ -87,16 +68,15 @@
                      }
  
                      this.save(chunkaccess);
-@@ -517,6 +_,9 @@
+                     if (chunkaccess instanceof LevelChunk levelchunk1) {
                          this.level.unload(levelchunk1);
                      }
- 
++
 +                    net.neoforged.neoforge.common.CommonHooks.onChunkUnload(this.poiManager, chunkaccess); // Neo: Must be called for all chunk unloading. Not just LevelChunks.
 +                    this.chunkTypeCache.remove(chunkaccess.getPos().toLong()); // Neo: Prevent chunk type cache from permanently retaining data for unloaded chunks
-+
+ 
                      this.lightEngine.updateChunkStatus(chunkaccess.getPos());
                      this.lightEngine.tryScheduleUpdate();
-                     this.progressListener.onStatusChange(chunkaccess.getPos(), null);
 @@ -548,16 +_,17 @@
                  }
  
@@ -122,59 +102,12 @@
      }
  
      private static boolean isChunkDataValid(CompoundTag p_214941_) {
-@@ -609,6 +_,89 @@
+@@ -609,6 +_,36 @@
          p_347698_.decreaseGenerationRefCount();
      }
  
-+    private static final int REGION_LOCK_STRIPE_MASK = 4095;
-+    private static final ReentrantLock[] REGION_LOCKS = createRegionLocks();
-+
-+    private static ReentrantLock[] createRegionLocks() {
-+        ReentrantLock[] locks = new ReentrantLock[REGION_LOCK_STRIPE_MASK + 1];
-+        for (int i = 0; i < locks.length; i++) {
-+            locks[i] = new ReentrantLock();
-+        }
-+        return locks;
-+    }
-+
-+    private static int regionLockStripe(int dimHash, int chunkX, int chunkZ) {
-+        int h = dimHash * 0x9E3779B9;
-+        h ^= chunkX * 0x85EBCA6B;
-+        h = Integer.rotateLeft(h, 13) * 5;
-+        h ^= chunkZ * 0xC2B2AE35;
-+        h ^= (h >>> 16);
-+        return h & REGION_LOCK_STRIPE_MASK;
-+    }
-+
-+    private static int[] acquireRegionLocks(ServerLevel level, ChunkPos center, int radius) {
-+        int dimHash = level.dimension().location().hashCode();
-+        int side = radius * 2 + 1;
-+        int[] stripes = new int[side * side];
-+        int n = 0;
-+        for (int dx = -radius; dx <= radius; dx++) {
-+            for (int dz = -radius; dz <= radius; dz++) {
-+                stripes[n++] = regionLockStripe(dimHash, center.x + dx, center.z + dz);
-+            }
-+        }
-+        Arrays.sort(stripes);
-+        int unique = 0;
-+        for (int i = 0; i < stripes.length; i++) {
-+            if (i == 0 || stripes[i] != stripes[i - 1]) {
-+                stripes[unique++] = stripes[i];
-+            }
-+        }
-+        int[] acquired = unique == stripes.length ? stripes : Arrays.copyOf(stripes, unique);
-+        for (int stripe : acquired) {
-+            REGION_LOCKS[stripe].lock();
-+        }
-+        return acquired;
-+    }
-+
-+    private static void releaseRegionLocks(int[] acquired) {
-+        for (int i = acquired.length - 1; i >= 0; i--) {
-+            REGION_LOCKS[acquired[i]].unlock();
-+        }
-+    }
++    private final net.neoforged.neoforge.server.ChunkGenerationScheduler generationScheduler =
++        new net.neoforged.neoforge.server.ChunkGenerationScheduler(Util.backgroundExecutor());
 +
 +    private static boolean isParallelWorldGenStatus(ChunkStatus status) {
 +        return status == ChunkStatus.STRUCTURE_STARTS
@@ -193,20 +126,14 @@
 +            return step.apply(this.worldGenContext, cache, chunk);
 +        }
 +        if (targetStatus == ChunkStatus.FEATURES || targetStatus == ChunkStatus.SPAWN) {
-+            int writeRadius = Math.max(1, step.blockStateWriteRadius());
-+            return CompletableFuture.supplyAsync(() -> {
-+                int[] locks = acquireRegionLocks(this.level, chunkpos, writeRadius);
-+                try {
-+                    return step.apply(this.worldGenContext, cache, chunk);
-+                } finally {
-+                    releaseRegionLocks(locks);
-+                }
-+            }, Util.backgroundExecutor()).thenCompose(Function.identity());
++            return this.generationScheduler.submit(
++                chunkpos, Math.max(1, step.blockStateWriteRadius()), () -> step.apply(this.worldGenContext, cache, chunk)
++            );
 +        }
 +        return CompletableFuture.supplyAsync(
 +            () -> step.apply(this.worldGenContext, cache, chunk),
 +            Util.backgroundExecutor()
-+        ).thenCompose(Function.identity());
++        ).thenCompose(java.util.function.Function.identity());
 +    }
 +
      @Override
@@ -258,10 +185,41 @@
              EntityType<?> entitytype = p_140200_.getType();
              int i = entitytype.clientTrackingRange() * 16;
              if (i != 0) {
-@@ -1199,6 +_,20 @@
-         });
-     }
+@@ -1119,8 +_,11 @@
  
+         for (ChunkMap.TrackedEntity chunkmap$trackedentity : this.entityMap.values()) {
+             SectionPos sectionpos = chunkmap$trackedentity.lastSectionPos;
+-            SectionPos sectionpos1 = SectionPos.of(chunkmap$trackedentity.entity);
+-            boolean flag = !Objects.equals(sectionpos, sectionpos1);
++            var position = chunkmap$trackedentity.entity.blockPosition();
++            int sectionX = SectionPos.blockToSectionCoord(position.getX());
++            int sectionY = SectionPos.blockToSectionCoord(position.getY());
++            int sectionZ = SectionPos.blockToSectionCoord(position.getZ());
++            boolean flag = sectionpos.x() != sectionX || sectionpos.y() != sectionY || sectionpos.z() != sectionZ;
+             if (flag) {
+                 chunkmap$trackedentity.updatePlayers(list1);
+                 Entity entity = chunkmap$trackedentity.entity;
+@@ -1128,10 +_,10 @@
+                     list.add((ServerPlayer)entity);
+                 }
+ 
+-                chunkmap$trackedentity.lastSectionPos = sectionpos1;
+-            }
+-
+-            if (flag || this.distanceManager.inEntityTickingRange(sectionpos1.chunk().toLong())) {
++                chunkmap$trackedentity.lastSectionPos = SectionPos.of(sectionX, sectionY, sectionZ);
++            }
++
++            if (flag || this.distanceManager.inEntityTickingRange(ChunkPos.asLong(sectionX, sectionZ))) {
+                 chunkmap$trackedentity.serverEntity.sendChanges();
+             }
+         }
+@@ -1197,6 +_,20 @@
+                 chunkholder.addSendDependency(this.lightEngine.waitForPendingTasks(p_300775_.x, p_300775_.z));
+             }
+         });
++    }
++
 +    // Neo: Getter for players watching an entity.
 +    public List<ServerPlayer> getPlayersWatching(Entity entity) {
 +        var trackedEntity = entityMap.get(entity.getId());
@@ -274,16 +232,13 @@
 +        } else {
 +            return List.of();
 +        }
-+    }
-+
+     }
+ 
      class DistanceManager extends net.minecraft.server.level.DistanceManager {
-         protected DistanceManager(Executor p_140459_, Executor p_140460_) {
-             super(p_140459_, p_140460_);
-@@ -1313,5 +_,20 @@
-                 this.updatePlayer(serverplayer);
+@@ -1314,4 +_,19 @@
              }
          }
-+    }
+     }
 +
 +    /**
 +     * Neo: PR #937
@@ -298,5 +253,5 @@
 +     */
 +    public void scheduleOnMainThreadMailbox(ChunkTaskPriorityQueueSorter.Message<Runnable> msg) {
 +        mainThreadMailbox.tell(msg);
-     }
++    }
  }

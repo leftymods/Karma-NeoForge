@@ -1,5 +1,44 @@
 --- a/net/minecraft/server/packs/resources/MultiPackResourceManager.java
 +++ b/net/minecraft/server/packs/resources/MultiPackResourceManager.java
+@@ -24,18 +_,30 @@
+     public MultiPackResourceManager(PackType p_203797_, List<PackResources> p_203798_) {
+         this.packs = List.copyOf(p_203798_);
+         Map<String, FallbackResourceManager> map = new HashMap<>();
+-        List<String> list = p_203798_.stream().flatMap(p_215471_ -> p_215471_.getNamespaces(p_203797_).stream()).distinct().toList();
++        // Scan each directory once. Only packs with filters can affect other namespaces.
++        var namespaces = new java.util.ArrayList<Set<String>>(this.packs.size());
++        var allNamespaces = new java.util.LinkedHashSet<String>();
++        for (PackResources pack : this.packs) {
++            Set<String> owned = pack.getNamespaces(p_203797_);
++            namespaces.add(owned);
++            allNamespaces.addAll(owned);
++        }
+ 
+-        for (PackResources packresources : p_203798_) {
++        for (int i = 0; i < this.packs.size(); i++) {
++            PackResources packresources = this.packs.get(i);
++            Set<String> set = namespaces.get(i);
+             ResourceFilterSection resourcefiltersection = this.getPackFilterSection(packresources);
+-            Set<String> set = packresources.getNamespaces(p_203797_);
+-            Predicate<ResourceLocation> predicate = resourcefiltersection != null
+-                ? p_215474_ -> resourcefiltersection.isPathFiltered(p_215474_.getPath())
+-                : null;
++            if (resourcefiltersection == null) {
++                for (String namespace : set) {
++                    map.computeIfAbsent(namespace, key -> new FallbackResourceManager(p_203797_, key)).push(packresources);
++                }
++                continue;
++            }
++            Predicate<ResourceLocation> predicate = id -> resourcefiltersection.isPathFiltered(id.getPath());
+ 
+-            for (String s : list) {
++            for (String s : allNamespaces) {
+                 boolean flag = set.contains(s);
+-                boolean flag1 = resourcefiltersection != null && resourcefiltersection.isNamespaceFiltered(s);
++                boolean flag1 = resourcefiltersection.isNamespaceFiltered(s);
+                 if (flag || flag1) {
+                     FallbackResourceManager fallbackresourcemanager = map.get(s);
+                     if (fallbackresourcemanager == null) {
 @@ -62,6 +_,7 @@
          try {
              return p_215468_.getMetadataSection(ResourceFilterSection.TYPE);

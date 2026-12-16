@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) NeoForged and contributors
+ * SPDX-License-Identifier: LGPL-2.1-only
+ */
+
 package net.neoforged.neoforge.client.gui;
 
 import java.nio.file.Path;
@@ -7,7 +12,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.annotation.Nullable;
 import net.minecraft.CrashReport;
 import net.minecraft.ReportType;
 import net.minecraft.Util;
@@ -18,6 +22,7 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
+import org.jetbrains.annotations.Nullable;
 
 @OnlyIn(Dist.CLIENT)
 public class KarmaCrashScreen extends Screen {
@@ -30,10 +35,9 @@ public class KarmaCrashScreen extends Screen {
     private final String titleLine;
     private final List<String> possibleCauses;
     private final List<String> errorLines;
-    private boolean copiedToClipboard;
 
     public KarmaCrashScreen(CrashReport report, @Nullable Path savedFile) {
-        super(Component.literal("Ох, кажется, Майнкрафт крашнулся!"));
+        super(Component.literal("Произошла ошибка"));
         this.report = report;
         this.savedFile = savedFile;
         this.titleLine = report.getTitle() != null ? report.getTitle() : "Непредвиденная ошибка";
@@ -68,16 +72,16 @@ public class KarmaCrashScreen extends Screen {
             for (StackTraceElement el : current.getStackTrace()) {
                 String c = el.getClassName();
                 if (!c.startsWith("net.minecraft.")
-                    && !c.startsWith("net.neoforged.")
-                    && !c.startsWith("java.")
-                    && !c.startsWith("jdk.")
-                    && !c.startsWith("sun.")
-                    && !c.startsWith("com.mojang.")
-                    && !c.startsWith("org.lwjgl.")
-                    && !c.startsWith("org.spongepowered.")
-                    && !c.startsWith("cpw.mods.")
-                    && !c.startsWith("it.unimi.")
-                    && !c.startsWith("com.google.")) {
+                        && !c.startsWith("net.neoforged.")
+                        && !c.startsWith("java.")
+                        && !c.startsWith("jdk.")
+                        && !c.startsWith("sun.")
+                        && !c.startsWith("com.mojang.")
+                        && !c.startsWith("org.lwjgl.")
+                        && !c.startsWith("org.spongepowered.")
+                        && !c.startsWith("cpw.mods.")
+                        && !c.startsWith("it.unimi.")
+                        && !c.startsWith("com.google.")) {
                     String[] parts = c.split("\\.");
                     String shortPkg = parts.length >= 3 ? parts[0] + "." + parts[1] + "." + parts[2] : c;
                     mods.add(shortPkg);
@@ -91,7 +95,7 @@ public class KarmaCrashScreen extends Screen {
 
         List<String> result = new ArrayList<>();
         if (!mods.isEmpty()) {
-            result.add("Подозреваемые моды/пакеты: " + String.join(", ", mods));
+            result.add("Моды и пакеты в отчёте: " + String.join(", ", mods));
         }
         result.addAll(hints);
         if (result.isEmpty()) {
@@ -110,7 +114,7 @@ public class KarmaCrashScreen extends Screen {
                 deepest = deepest.getCause();
             }
             String header = deepest.getClass().getSimpleName()
-                + (deepest.getMessage() != null ? ": " + deepest.getMessage() : "");
+                    + (deepest.getMessage() != null ? ": " + deepest.getMessage() : "");
             lines.add(header);
             StackTraceElement[] trace = deepest.getStackTrace();
             int limit = Math.min(trace.length, 5);
@@ -124,31 +128,29 @@ public class KarmaCrashScreen extends Screen {
     @Override
     protected void init() {
         int centerX = this.width / 2;
-        int bottomY = this.height - 46;
+        int bottomY = this.height - (this.savedFile == null ? 26 : 50);
+        int buttonWidth = Math.min(150, centerX - 10);
 
         this.addRenderableWidget(
-            Button.builder(Component.literal("В главное меню"), btn -> {
-                if (this.minecraft != null) {
-                    this.minecraft.setScreen(new TitleScreen());
-                }
-            }).bounds(centerX - 155, bottomY, 150, 20).build()
-        );
+                Button.builder(Component.literal("В главное меню"), btn -> {
+                    if (this.minecraft != null) {
+                        this.minecraft.setScreen(new TitleScreen());
+                    }
+                }).bounds(centerX - buttonWidth - 4, bottomY, buttonWidth, 20).build());
 
         this.addRenderableWidget(
-            Button.builder(Component.literal("Скопировать ошибку"), btn -> {
-                if (this.minecraft != null) {
-                    this.minecraft.keyboardHandler.setClipboard(this.report.getFriendlyReport(ReportType.CRASH));
-                    this.copiedToClipboard = true;
-                }
-            }).bounds(centerX + 5, bottomY, 150, 20).build()
-        );
+                Button.builder(Component.literal("Скопировать ошибку"), btn -> {
+                    if (this.minecraft != null) {
+                        this.minecraft.keyboardHandler.setClipboard(this.report.getFriendlyReport(ReportType.CRASH));
+                        btn.setMessage(Component.literal("Отчёт скопирован"));
+                    }
+                }).bounds(centerX + 4, bottomY, buttonWidth, 20).build());
 
         if (this.savedFile != null) {
             this.addRenderableWidget(
-                Button.builder(Component.literal("Открыть файл краш-репорта"), btn -> {
-                    Util.getPlatform().openFile(this.savedFile.toFile());
-                }).bounds(centerX - 100, bottomY + 24, 200, 20).build()
-            );
+                    Button.builder(Component.literal("Открыть отчёт об ошибке"), btn -> {
+                        Util.getPlatform().openFile(this.savedFile.toFile());
+                    }).bounds(centerX - 100, bottomY + 24, 200, 20).build());
         }
     }
 
@@ -159,14 +161,14 @@ public class KarmaCrashScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        this.renderBackground(graphics, mouseX, mouseY, partialTick);
+        super.render(graphics, mouseX, mouseY, partialTick);
 
         int centerX = this.width / 2;
         int panelWidth = Math.min(this.width - 32, 520);
         int left = centerX - panelWidth / 2;
         int right = centerX + panelWidth / 2;
         int top = 18;
-        int bottom = this.height - 56;
+        int bottom = this.height - (this.savedFile == null ? 32 : 56);
 
         // Dark translucent crash card with red accent border
         graphics.fill(left, top, right, bottom, 0xCC16161C);
@@ -174,13 +176,13 @@ public class KarmaCrashScreen extends Screen {
         graphics.fill(left, bottom - 1, right, bottom, 0xFF444455);
 
         int y = top + 12;
-        graphics.drawCenteredString(this.font, "§c§lОх, кажется, Майнкрафт крашнулся!", centerX, y, 0xFFFFFF);
+        graphics.drawCenteredString(this.font, "§c§l" + this.getTitle().getString(), centerX, y, 0xFFFFFF);
         y += 14;
-        graphics.drawCenteredString(this.font, "§7Karma NeoForge перехватил вылет — перезапускать игру не нужно.", centerX, y, 0xCCCCCC);
+        graphics.drawCenteredString(this.font, "Можно вернуться в главное меню.", centerX, y, 0xCCCCCC);
         y += 18;
 
         int maxTextWidth = panelWidth - 24;
-        graphics.drawString(this.font, "§eОписание: §f" + trimToWidth(this.titleLine, maxTextWidth - 65), left + 12, y, 0xFFFFFF);
+        graphics.drawString(this.font, trimToWidth("§eОписание: §f" + this.titleLine, maxTextWidth), left + 12, y, 0xFFFFFF);
         y += 14;
 
         graphics.drawString(this.font, "§6Возможные причины:", left + 12, y, 0xFFFFFF);
@@ -206,14 +208,9 @@ public class KarmaCrashScreen extends Screen {
         }
 
         if (this.savedFile != null) {
-            String pathText = "§8Краш-репорт: " + this.savedFile.getFileName().toString();
+            String pathText = "Отчёт: " + this.savedFile.getFileName();
             graphics.drawString(this.font, trimToWidth(pathText, maxTextWidth), left + 12, bottom - 14, 0x999999);
         }
-        if (this.copiedToClipboard) {
-            graphics.drawCenteredString(this.font, "§aОшибка скопирована в буфер обмена!", centerX, this.height - 54, 0x55FF55);
-        }
-
-        super.render(graphics, mouseX, mouseY, partialTick);
     }
 
     private String trimToWidth(String text, int maxWidth) {

@@ -30,7 +30,7 @@
          CompletableFuture<Map<ResourceLocation, BlockModel>> completablefuture = loadBlockModels(p_251134_, p_250550_);
          CompletableFuture<Map<ResourceLocation, List<BlockStateModelLoader.LoadedJson>>> completablefuture1 = loadBlockStates(p_251134_, p_250550_);
          CompletableFuture<ModelBakery> completablefuture2 = completablefuture.thenCombineAsync(
-@@ -128,69 +_,41 @@
+@@ -128,69 +_,37 @@
      }
  
      private static CompletableFuture<Map<ResourceLocation, BlockModel>> loadBlockModels(ResourceManager p_251361_, Executor p_252189_) {
@@ -59,19 +59,17 @@
 -                        .thenApply(
 -                            p_250813_ -> p_250813_.stream().filter(Objects::nonNull).collect(Collectors.toUnmodifiableMap(Pair::getFirst, Pair::getSecond))
 -                        );
-+        return CompletableFuture.supplyAsync(() -> {
-+            Map<ResourceLocation, Resource> resources = ModelBakery.MODEL_LISTER.listMatchingResources(p_251361_);
++        return CompletableFuture.supplyAsync(() -> ModelBakery.MODEL_LISTER.listMatchingResources(p_251361_), p_252189_).thenCompose(resources -> {
 +            Map<ResourceLocation, BlockModel> result = new java.util.concurrent.ConcurrentHashMap<>(resources.size());
-+            resources.entrySet().parallelStream().forEach(entry -> {
++            return net.neoforged.neoforge.resource.ParallelReload.forEach(resources.entrySet(), p_252189_, entry -> {
 +                try (Reader reader = entry.getValue().openAsReader()) {
 +                    result.put(entry.getKey(), BlockModel.fromStream(reader));
 +                } catch (Exception exception) {
 +                    LOGGER.error("Failed to load model {}", entry.getKey(), exception);
                  }
 -            );
-+            });
-+            return Map.copyOf(result);
-+        }, p_252189_);
++            }).thenApply(unused -> java.util.Collections.unmodifiableMap(result));
++        });
      }
  
      private static CompletableFuture<Map<ResourceLocation, List<BlockStateModelLoader.LoadedJson>>> loadBlockStates(
@@ -100,10 +98,9 @@
 -
 -                            return Pair.of(entry.getKey(), list2);
 -                        }, p_249943_));
-+        return CompletableFuture.supplyAsync(() -> {
-+            Map<ResourceLocation, List<Resource>> resources = BlockStateModelLoader.BLOCKSTATE_LISTER.listMatchingResourceStacks(p_252084_);
++        return CompletableFuture.supplyAsync(() -> BlockStateModelLoader.BLOCKSTATE_LISTER.listMatchingResourceStacks(p_252084_), p_249943_).thenCompose(resources -> {
 +            Map<ResourceLocation, List<BlockStateModelLoader.LoadedJson>> result = new java.util.concurrent.ConcurrentHashMap<>(resources.size());
-+            resources.entrySet().parallelStream().forEach(entry -> {
++            return net.neoforged.neoforge.resource.ParallelReload.forEach(resources.entrySet(), p_249943_, entry -> {
 +                List<Resource> list1 = entry.getValue();
 +                List<BlockStateModelLoader.LoadedJson> list2 = new ArrayList<>(list1.size());
 +                for (Resource resource : list1) {
@@ -121,9 +118,8 @@
                  }
 -            );
 +                result.put(entry.getKey(), list2);
-+            });
-+            return Map.copyOf(result);
-+        }, p_249943_);
++            }).thenApply(unused -> java.util.Collections.unmodifiableMap(result));
++        });
      }
  
      private ModelManager.ReloadState loadModels(ProfilerFiller p_252136_, Map<ResourceLocation, AtlasSet.StitchResult> p_250646_, ModelBakery p_248945_) {

@@ -62,6 +62,19 @@
          return particleprovider == null
              ? null
              : particleprovider.createParticle(p_107396_, this.level, p_107397_, p_107398_, p_107399_, p_107400_, p_107401_, p_107402_);
+@@ -405,7 +_,11 @@
+         Particle particle;
+         if (!this.particlesToAdd.isEmpty()) {
+             while ((particle = this.particlesToAdd.poll()) != null) {
+-                this.particles.computeIfAbsent(particle.getRenderType(), p_107347_ -> EvictingQueue.create(16384)).add(particle);
++                Queue<Particle> layer = this.particles.computeIfAbsent(particle.getRenderType(), p_107347_ -> EvictingQueue.create(MAX_PARTICLES_PER_LAYER));
++                if (layer.size() >= MAX_PARTICLES_PER_LAYER) {
++                    layer.remove().getParticleGroup().ifPresent(group -> this.updateCount(group, -1));
++                }
++                layer.add(particle);
+             }
+         }
+     }
 @@ -441,18 +_,44 @@
          }
      }

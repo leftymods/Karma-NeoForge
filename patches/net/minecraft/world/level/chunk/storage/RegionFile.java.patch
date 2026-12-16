@@ -1,0 +1,19 @@
+--- a/net/minecraft/world/level/chunk/storage/RegionFile.java
++++ b/net/minecraft/world/level/chunk/storage/RegionFile.java
+@@ -182,7 +_,15 @@
+             LOGGER.error("Chunk {} has invalid chunk stream version {}", p_63651_, p_63652_);
+             return null;
+         } else {
+-            return new DataInputStream(regionfileversion.wrap(p_63653_));
++            InputStream decoded = regionfileversion.wrap(p_63653_);
++            return p_63653_ instanceof ByteArrayInputStream ? new BufferedChunkInput(decoded) : new DataInputStream(decoded);
++        }
++    }
++
++    // Only inline chunks have a private byte buffer independent of the region file.
++    static final class BufferedChunkInput extends DataInputStream {
++        BufferedChunkInput(InputStream input) {
++            super(input);
+         }
+     }
+ 

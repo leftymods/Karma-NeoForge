@@ -42,11 +42,11 @@ import org.jetbrains.annotations.Nullable;
 @ApiStatus.Internal
 public class ClientModLoader extends CommonModLoader {
     private static final Logger LOGGER = LogManager.getLogger();
-    private static boolean loading;
+    private static volatile boolean loading;
     private static Minecraft mc;
-    private static boolean loadingComplete;
+    private static volatile boolean loadingComplete;
     @Nullable
-    private static ModLoadingException error;
+    private static volatile ModLoadingException error;
 
     public static void begin(final Minecraft minecraft, final PackRepository defaultResourcePacks, final ReloadableResourceManager mcResourceManager) {
         // force log4j to shutdown logging in a shutdown hook. This is because we disable default shutdown hook so the server properly logs it's shutdown
@@ -70,9 +70,12 @@ public class ClientModLoader extends CommonModLoader {
     }
 
     private static CompletableFuture<Void> onResourceReload(final PreparableReloadListener.PreparationBarrier stage, final ResourceManager resourceManager, final ProfilerFiller prepareProfiler, final ProfilerFiller executeProfiler, final Executor asyncExecutor, final Executor syncExecutor) {
+        // Later resource reloads still participate in the barrier, but key mappings are already registered.
+        if (loadingComplete) return stage.wait(null);
         return CompletableFuture.runAsync(() -> startModLoading(syncExecutor, asyncExecutor), ModWorkManager.parallelExecutor())
                 .thenCompose(stage::wait)
-                .thenRunAsync(() -> finishModLoading(syncExecutor, asyncExecutor), ModWorkManager.parallelExecutor());
+                .thenRunAsync(() -> finishModLoading(syncExecutor, asyncExecutor), ModWorkManager.parallelExecutor())
+                .thenRunAsync(() -> mc.options.load(true), syncExecutor);
     }
 
     private static void catchLoadingException(Runnable r) {
@@ -96,8 +99,6 @@ public class ClientModLoader extends CommonModLoader {
         catchLoadingException(() -> finish(syncExecutor, parallelExecutor));
         loading = false;
         loadingComplete = true;
-        // reload game settings on main thread
-        syncExecutor.execute(() -> mc.options.load(true));
     }
 
     public static VersionChecker.Status checkForUpdates() {

@@ -9,7 +9,7 @@
              LOGGER.warn("{}: dropping miplevel from {} to {}, because of minimum power of two: {}", this.location, p_261919_, k1, j1);
              l1 = k1;
          } else {
-@@ -114,10 +_,13 @@
+@@ -114,10 +_,7 @@
      public static CompletableFuture<List<SpriteContents>> runSpriteSuppliers(
          SpriteResourceLoader p_294961_, List<Function<SpriteResourceLoader, SpriteContents>> p_261516_, Executor p_261791_
      ) {
@@ -17,13 +17,7 @@
 -            .map(p_293678_ -> CompletableFuture.supplyAsync(() -> (SpriteContents)p_293678_.apply(p_294961_), p_261791_))
 -            .toList();
 -        return Util.sequence(list).thenApply(p_252234_ -> p_252234_.stream().filter(Objects::nonNull).toList());
-+        return CompletableFuture.supplyAsync(
-+            () -> p_261516_.parallelStream()
-+                .map(p_293678_ -> (SpriteContents)p_293678_.apply(p_294961_))
-+                .filter(Objects::nonNull)
-+                .toList(),
-+            p_261791_
-+        );
++        return net.neoforged.neoforge.resource.ParallelReload.mapOrdered(p_261516_, p_261791_, supplier -> supplier.apply(p_294961_));
      }
  
      public CompletableFuture<SpriteLoader.Preparations> loadAndStitch(ResourceManager p_262108_, ResourceLocation p_261754_, int p_262104_, Executor p_261687_) {

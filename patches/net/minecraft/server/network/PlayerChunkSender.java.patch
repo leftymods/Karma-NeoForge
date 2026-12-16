@@ -1,17 +1,6 @@
 --- a/net/minecraft/server/network/PlayerChunkSender.java
 +++ b/net/minecraft/server/network/PlayerChunkSender.java
-@@ -2,8 +_,10 @@
- 
- import com.google.common.collect.Comparators;
- import com.mojang.logging.LogUtils;
-+import it.unimi.dsi.fastutil.longs.LongArrays;
- import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
- import it.unimi.dsi.fastutil.longs.LongSet;
-+import java.util.ArrayList;
- import java.util.Comparator;
- import java.util.List;
- import java.util.Objects;
-@@ -22,19 +_,23 @@
+@@ -22,27 +_,41 @@
  
  public class PlayerChunkSender {
      private static final Logger LOGGER = LogUtils.getLogger();
@@ -24,7 +13,11 @@
      private final LongSet pendingChunks = new LongOpenHashSet();
      private final boolean memoryConnection;
 -    private float desiredChunksPerTick = 9.0F;
-+    private float desiredChunksPerTick = 24.0F;
++    private it.unimi.dsi.fastutil.longs.LongHeapPriorityQueue sendOrder;
++    private ChunkPos sendCenter;
++    private int sendLimit = (int)MAX_CHUNKS_PER_TICK;
++    private static final long SEND_TARGET_NANOS = 3_000_000L;
++    private float desiredChunksPerTick = START_CHUNKS_PER_TICK;
      private float batchQuota;
      private int unacknowledgedBatches;
 -    private int maxUnacknowledgedBatches = 1;
@@ -34,12 +27,52 @@
          this.memoryConnection = p_294754_;
 +        if (p_294754_) {
 +            this.desiredChunksPerTick = 12.0F;
-+            this.maxUnacknowledgedBatches = 10;
++            this.maxUnacknowledgedBatches = MAX_UNACKNOWLEDGED_BATCHES;
 +        }
      }
  
      public void markChunkPendingToSend(LevelChunk p_296454_) {
-@@ -74,34 +_,36 @@
+-        this.pendingChunks.add(p_296454_.getPos().toLong());
++        long pos = p_296454_.getPos().toLong();
++        if (this.pendingChunks.add(pos) && this.sendOrder != null) {
++            this.sendOrder.enqueue(pos);
++        }
+     }
+ 
+     public void dropChunk(ServerPlayer p_294214_, ChunkPos p_294933_) {
+-        if (!this.pendingChunks.remove(p_294933_.toLong()) && p_294214_.isAlive()) {
++        if (this.pendingChunks.remove(p_294933_.toLong())) {
++            // Invalidate once for the whole view change, including a drop followed by a re-add.
++            this.sendOrder = null;
++        } else if (p_294214_.isAlive()) {
+             p_294214_.connection.send(new ClientboundForgetLevelChunkPacket(p_294933_));
+         }
+     }
+@@ -55,6 +_,10 @@
+                 if (!this.pendingChunks.isEmpty()) {
+                     ServerLevel serverlevel = p_296009_.serverLevel();
+                     ChunkMap chunkmap = serverlevel.getChunkSource().chunkMap;
++                    long sendStart = net.minecraft.Util.getNanos();
++                    if (serverlevel.getServer().isTickOverBudget(45_000_000L)) {
++                        this.sendLimit = Math.min(this.sendLimit, 2);
++                    }
+                     List<LevelChunk> list = this.collectChunksToSend(chunkmap, p_296009_.chunkPosition());
+                     if (!list.isEmpty()) {
+                         ServerGamePacketListenerImpl servergamepacketlistenerimpl = p_296009_.connection;
+@@ -67,6 +_,12 @@
+ 
+                         servergamepacketlistenerimpl.send(new ClientboundChunkBatchFinishedPacket(list.size()));
+                         this.batchQuota = this.batchQuota - (float)list.size();
++                        // Never interrupt a batch after its start packet or skip a mod's chunk event.
++                        long elapsed = Math.max(1L, net.minecraft.Util.getNanos() - sendStart);
++                        if (elapsed > SEND_TARGET_NANOS || list.size() == this.sendLimit) {
++                            long estimate = list.size() * SEND_TARGET_NANOS / elapsed;
++                            this.sendLimit = Math.clamp(estimate, 1, Math.min(this.sendLimit * 2, (int)MAX_CHUNKS_PER_TICK));
++                        }
+                     }
+                 }
+             }
+@@ -74,47 +_,56 @@
      }
  
      private static void sendChunk(ServerGamePacketListenerImpl p_295237_, ServerLevel p_294963_, LevelChunk p_295144_) {
@@ -71,49 +104,55 @@
 -                .filter(Objects::nonNull)
 -                .sorted(Comparator.comparingInt(p_294268_ -> p_295659_.distanceSquared(p_294268_.getPos())))
 -                .toList();
--        }
--
++        int limit = Math.min(this.sendLimit, Math.min(Mth.floor(this.batchQuota), this.pendingChunks.size()));
++        if (limit <= 0) {
++            return List.of();
+         }
+ 
 -        for (LevelChunk levelchunk : list) {
 -            this.pendingChunks.remove(levelchunk.getPos().toLong());
-+        int maxCount = Mth.floor(this.batchQuota);
-+        int pendingSize = this.pendingChunks.size();
-+        if (pendingSize == 0) {
-+            return List.of();
-+        }
-+
-+        long[] positions = this.pendingChunks.toLongArray();
-+        if (positions.length > 1) {
-+            LongArrays.quickSort(positions, (a, b) -> Integer.compare(p_295659_.distanceSquared(a), p_295659_.distanceSquared(b)));
-+        }
-+
-+        boolean limitCount = !this.memoryConnection && pendingSize > maxCount;
-+        int limit = limitCount ? maxCount : positions.length;
-+        List<LevelChunk> list = new ArrayList<>(Math.min(limit, positions.length));
-+        for (int idx = 0; idx < positions.length && list.size() < limit; idx++) {
-+            long pos = positions[idx];
++        // Keep the heap between batches while the player stays in the same chunk.
++        if (this.sendOrder == null || !p_295659_.equals(this.sendCenter)) {
++            this.sendCenter = p_295659_;
++            this.sendOrder = new it.unimi.dsi.fastutil.longs.LongHeapPriorityQueue(
++                this.pendingChunks.toLongArray(), (a, b) -> Integer.compare(p_295659_.distanceSquared(a), p_295659_.distanceSquared(b))
++            );
+         }
++        List<LevelChunk> list = new java.util.ArrayList<>(limit);
++        it.unimi.dsi.fastutil.longs.LongArrayList unavailable = null;
++        while (!this.sendOrder.isEmpty() && list.size() < limit) {
++            long pos = this.sendOrder.dequeueLong();
 +            LevelChunk levelchunk = p_296053_.getChunkToSend(pos);
 +            if (levelchunk != null) {
 +                list.add(levelchunk);
 +                this.pendingChunks.remove(pos);
++            } else {
++                if (unavailable == null) unavailable = new it.unimi.dsi.fastutil.longs.LongArrayList();
++                unavailable.add(pos);
 +            }
-         }
++        }
++        if (unavailable != null) {
++            for (int i = 0; i < unavailable.size(); i++) this.sendOrder.enqueue(unavailable.getLong(i));
++        }
++        if (this.pendingChunks.isEmpty()) this.sendOrder = null;
  
          return list;
-@@ -109,12 +_,14 @@
+     }
  
      public void onChunkBatchReceivedByClient(float p_294462_) {
++        if (this.unacknowledgedBatches == 0) {
++            return;
++        }
          this.unacknowledgedBatches--;
 -        this.desiredChunksPerTick = Double.isNaN((double)p_294462_) ? 0.01F : Mth.clamp(p_294462_, 0.01F, 64.0F);
-+        float floor = this.memoryConnection ? 8.0F : 4.0F;
-+        float ceiling = this.memoryConnection ? 16.0F : 64.0F;
-+        this.desiredChunksPerTick = Double.isNaN((double)p_294462_) ? floor : Mth.clamp(p_294462_, floor, ceiling);
-         if (this.unacknowledgedBatches == 0) {
+-        if (this.unacknowledgedBatches == 0) {
 -            this.batchQuota = 1.0F;
-+            this.batchQuota = Math.max(this.batchQuota, floor);
-         }
- 
+-        }
+-
 -        this.maxUnacknowledgedBatches = 10;
-+        this.maxUnacknowledgedBatches = this.memoryConnection ? 10 : 12;
++        float ceiling = this.memoryConnection ? 16.0F : MAX_CHUNKS_PER_TICK;
++        this.desiredChunksPerTick = Float.isNaN(p_294462_) ? MIN_CHUNKS_PER_TICK : Mth.clamp(p_294462_, MIN_CHUNKS_PER_TICK, ceiling);
++        this.maxUnacknowledgedBatches = this.memoryConnection ? MAX_UNACKNOWLEDGED_BATCHES : 12;
      }
  
      public boolean isPending(long p_296128_) {

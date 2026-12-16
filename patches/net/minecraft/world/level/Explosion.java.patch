@@ -1,14 +1,5 @@
 --- a/net/minecraft/world/level/Explosion.java
 +++ b/net/minecraft/world/level/Explosion.java
-@@ -3,6 +_,8 @@
- import com.google.common.collect.Maps;
- import com.google.common.collect.Sets;
- import com.mojang.datafixers.util.Pair;
-+import it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap;
-+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
- import it.unimi.dsi.fastutil.objects.ObjectArrayList;
- import java.util.ArrayList;
- import java.util.List;
 @@ -213,6 +_,27 @@
          return new Vec3(this.x, this.y, this.z);
      }

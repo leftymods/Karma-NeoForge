@@ -1,5 +1,15 @@
 --- a/net/minecraft/client/Minecraft.java
 +++ b/net/minecraft/client/Minecraft.java
+@@ -365,7 +_,8 @@
+     private Thread gameThread;
+     private volatile boolean running;
+     @Nullable
+-    private Supplier<CrashReport> delayedCrash;
++    private volatile Supplier<CrashReport> delayedCrash;
++    private final Object delayedCrashLock = new Object();
+     private static int fps;
+     public String fpsString = "";
+     private long frameTimeNs;
 @@ -435,7 +_,6 @@
              }
          }, Util.nonCriticalIoPool());
@@ -107,15 +117,13 @@
              this.clearResourcePacksOnError(p_91240_, null, p_299846_);
          } else {
              Util.throwAsRuntime(p_91240_);
-@@ -787,7 +_,12 @@
+@@ -787,7 +_,10 @@
              boolean flag = false;
  
              while (this.running) {
 -                this.handleDelayedCrash();
 +                if (this.delayedCrash != null) {
-+                    CrashReport delayedReport = this.delayedCrash.get();
-+                    this.delayedCrash = null;
-+                    this.recoverFromCrash(delayedReport);
++                    this.handleDelayedCrash();
 +                    continue;
 +                }
  
@@ -130,22 +138,39 @@
 +                        throw reportedexception;
 +                    }
 +                    LOGGER.error(LogUtils.FATAL_MARKER, "Reported exception caught by Karma crash recovery!", (Throwable)reportedexception);
-+                    this.recoverFromCrash(reportedexception.getReport());
++                    this.recoverFromCrash(this.fillReport(reportedexception.getReport()));
 +                } catch (Throwable throwable) {
 +                    if (this.screen instanceof net.neoforged.neoforge.client.gui.KarmaCrashScreen) {
 +                        throw throwable;
 +                    }
 +                    LOGGER.error(LogUtils.FATAL_MARKER, "Unreported exception caught by Karma crash recovery!", throwable);
-+                    this.recoverFromCrash(new CrashReport("Unexpected error", throwable));
++                    this.recoverFromCrash(this.fillReport(new CrashReport("Unexpected error", throwable)));
                  }
              }
          } catch (ReportedException reportedexception) {
-@@ -849,6 +_,42 @@
-         this.delayedCrash = () -> p_231440_;
+@@ -842,16 +_,69 @@
      }
  
-+    private void recoverFromCrash(CrashReport rawReport) {
-+        CrashReport report = this.fillReport(rawReport);
+     public void delayCrash(CrashReport p_231413_) {
+-        this.delayedCrash = () -> this.fillReport(p_231413_);
++        this.queueCrash(() -> this.fillReport(p_231413_));
+     }
+ 
+     public void delayCrashRaw(CrashReport p_231440_) {
+-        this.delayedCrash = () -> p_231440_;
++        this.queueCrash(() -> p_231440_);
++    }
++
++    private void queueCrash(Supplier<CrashReport> report) {
++        // Keep the original failure if several worker threads fail at once.
++        synchronized (this.delayedCrashLock) {
++            if (this.delayedCrash == null) {
++                this.delayedCrash = report;
++            }
++        }
++    }
++
++    private void recoverFromCrash(CrashReport report) {
 +        Path savedPath = null;
 +        try {
 +            Path crashDir = this.gameDirectory.toPath().resolve("crash-reports");
@@ -155,7 +180,13 @@
 +            } else if (report.saveToFile(target, ReportType.CRASH)) {
 +                savedPath = target;
 +            }
-+        } catch (Throwable ignored) {
++        } catch (Exception exception) {
++            LOGGER.error("Failed to save crash report", exception);
++        }
++        CompletableFuture<Void> reload = this.pendingReload;
++        this.pendingReload = null;
++        if (reload != null) {
++            reload.cancel(false);
 +        }
 +        try {
 +            this.emergencySave();
@@ -164,8 +195,6 @@
 +        }
 +        try {
 +            this.overlay = null;
-+            this.pendingReload = null;
-+            this.delayedCrash = null;
 +            if (this.mouseHandler != null) {
 +                this.mouseHandler.releaseMouse();
 +            }
@@ -174,15 +203,25 @@
 +            }
 +            RenderSystem.disableDepthTest();
 +            RenderSystem.enableBlend();
-+        } catch (Throwable ignored) {
++        } catch (Exception exception) {
++            LOGGER.error("Failed to reset rendering after a crash", exception);
 +        }
-+        System.gc();
 +        this.setScreen(new net.neoforged.neoforge.client.gui.KarmaCrashScreen(report, savedPath));
-+    }
-+
+     }
+ 
      private void handleDelayedCrash() {
-         if (this.delayedCrash != null) {
-             crash(this, this.gameDirectory, this.delayedCrash.get());
+-        if (this.delayedCrash != null) {
+-            crash(this, this.gameDirectory, this.delayedCrash.get());
++        Supplier<CrashReport> report;
++        synchronized (this.delayedCrashLock) {
++            report = this.delayedCrash;
++            this.delayedCrash = null;
++        }
++        if (report != null) {
++            this.recoverFromCrash(report.get());
+         }
+     }
+ 
 @@ -871,13 +_,13 @@
  
          if (p_91333_.getSaveFile() != null) {
@@ -238,9 +277,9 @@
 -            this.runAllTasks();
 +            if (this.level != null && this.screen == null && this.overlay == null) {
 +                long taskDeadline = Util.getNanos() + 4_500_000L;
-+                int drained = 0;
++                // Check after each task: one chunk packet can consume the entire budget.
 +                while (this.pollTask()) {
-+                    if (++drained >= 8 && Util.getNanos() >= taskDeadline) {
++                    if (Util.getNanos() >= taskDeadline) {
 +                        break;
 +                    }
 +                }
@@ -412,6 +451,39 @@
      }
  
      private boolean isLevelRunningNormally() {
+@@ -2026,14 +_,19 @@
+         }
+ 
+         while (this.progressListener.get() == null) {
+-            Thread.yield();
++            // Server startup can fail before the progress listener is installed.
++            if (this.delayedCrash != null) {
++                this.handleDelayedCrash();
++                return;
++            }
++            java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+         }
+ 
+         LevelLoadingScreen levelloadingscreen = new LevelLoadingScreen(this.progressListener.get());
+         this.setScreen(levelloadingscreen);
+         this.profiler.push("waitForServer");
+ 
+-        for (; !this.singleplayerServer.isReady() || this.overlay != null; this.handleDelayedCrash()) {
++        while (this.delayedCrash == null && (!this.singleplayerServer.isReady() || this.overlay != null)) {
+             levelloadingscreen.tick();
+             this.runTick(false);
+ 
+@@ -2044,6 +_,10 @@
+         }
+ 
+         this.profiler.pop();
++        if (this.delayedCrash != null) {
++            this.handleDelayedCrash();
++            return;
++        }
+         Duration duration = Duration.between(instant, Instant.now());
+         SocketAddress socketaddress = this.singleplayerServer.getConnection().startMemoryChannel();
+         Connection connection = Connection.connectToLocalServer(socketaddress);
 @@ -2056,7 +_,8 @@
      }
  

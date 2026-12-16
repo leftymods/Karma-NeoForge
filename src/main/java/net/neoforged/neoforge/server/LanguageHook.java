@@ -55,17 +55,24 @@ public class LanguageHook {
         // (We must not close this manager, as closing it would close all of its contained packs)
         // noinspection resource
         ResourceManager clientResources = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, resourceManager.listPacks().toList());
+        // Load the shared defaults once, before applying higher-priority pack translations.
+        try {
+            modTable.putAll(I18nManager.loadTranslations(langName));
+        } catch (Exception exception) {
+            LOGGER.warn("Failed to load FML translations for {}", langName, exception);
+        }
         int loaded = 0;
         for (String namespace : clientResources.getNamespaces()) {
             try {
-                modTable.putAll(I18nManager.loadTranslations(langName));
                 ResourceLocation langResource = ResourceLocation.fromNamespaceAndPath(namespace, langFile);
                 for (Resource resource : clientResources.getResourceStack(langResource)) {
                     try (InputStream stream = resource.open()) {
                         Language.loadFromJson(stream, (key, value) -> modTable.put(key, value), (key, value) -> modComponentTable.put(key, value));
+                        loaded++;
+                    } catch (Exception exception) {
+                        LOGGER.warn("Skipped {} from pack {}", langResource, resource.sourcePackId(), exception);
                     }
                 }
-                loaded++;
             } catch (Exception exception) {
                 LOGGER.warn("Skipped language file: {}:{}", namespace, langFile, exception);
             }
@@ -75,6 +82,7 @@ public class LanguageHook {
 
     public static void loadBuiltinLanguages() {
         modTable = new HashMap<>(5000);
+        modComponentTable = new HashMap<>();
         final ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
 
         try (InputStream input = classLoader.getResourceAsStream("assets/minecraft/lang/en_us.json")) {

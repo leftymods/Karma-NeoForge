@@ -1,6 +1,6 @@
 --- a/net/minecraft/world/item/crafting/RecipeManager.java
 +++ b/net/minecraft/world/item/crafting/RecipeManager.java
-@@ -50,18 +_,49 @@
+@@ -50,20 +_,37 @@
          this.hasErrors = false;
          Builder<RecipeType<?>, RecipeHolder<?>> builder = ImmutableMultimap.builder();
          com.google.common.collect.ImmutableMap.Builder<ResourceLocation, RecipeHolder<?>> builder1 = ImmutableMap.builder();
@@ -8,60 +8,46 @@
 -
 -        for (Entry<ResourceLocation, JsonElement> entry : p_44037_.entrySet()) {
 -            ResourceLocation resourcelocation = entry.getKey();
--
--            try {
++        RegistryOps<JsonElement> registryops = this.makeConditionalOps(); // Neo: add condition context
++
++        var parseFailed = new java.util.concurrent.atomic.AtomicBoolean();
++        Stream<Entry<ResourceLocation, JsonElement>> entries = p_44037_.entrySet().stream();
++        if (p_44037_.size() >= 64 && Boolean.getBoolean("karma.parallelModCodecs")) {
++            entries = entries.parallel();
++        }
++
++        // Mod conditions and serializers can access thread-confined state. Parallel decoding is opt-in.
++        List<RecipeHolder<?>> parsedRecipes = entries.<RecipeHolder<?>>map(entry -> {
++            ResourceLocation id = entry.getKey();
++            if (id.getPath().startsWith("_")) return null; // Metadata, not a recipe.
+ 
+             try {
 -                Recipe<?> recipe = Recipe.CODEC.parse(registryops, entry.getValue()).getOrThrow(JsonParseException::new);
 -                RecipeHolder<?> recipeholder = new RecipeHolder<>(resourcelocation, recipe);
 -                builder.put(recipe.getType(), recipeholder);
 -                builder1.put(resourcelocation, recipeholder);
 -            } catch (IllegalArgumentException | JsonParseException jsonparseexception) {
 -                LOGGER.error("Parsing error loading recipe {}", resourcelocation, jsonparseexception);
-+        RegistryOps<JsonElement> registryops = this.makeConditionalOps(); // Neo: add condition context
-+
-+        if (p_44037_.size() >= 64) {
-+            List<RecipeHolder<?>> parsedRecipes = p_44037_.entrySet().parallelStream().<RecipeHolder<?>>map(entry -> {
-+                ResourceLocation resourcelocation = entry.getKey();
-+                if (resourcelocation.getPath().startsWith("_")) return null;
-+
-+                try {
-+                    var decoded = Recipe.CONDITIONAL_CODEC.parse(registryops, entry.getValue()).getOrThrow(JsonParseException::new);
-+                    if (decoded.isPresent()) {
-+                        return new RecipeHolder<>(resourcelocation, decoded.get().carrier());
-+                    } else {
-+                        LOGGER.debug("Skipping loading recipe {} as its conditions were not met", resourcelocation);
-+                        return null;
-+                    }
-+                } catch (IllegalArgumentException | JsonParseException jsonparseexception) {
-+                    LOGGER.error("Parsing error loading recipe {}: {}", resourcelocation, jsonparseexception.getMessage());
-+                    return null;
++                var decoded = Recipe.CONDITIONAL_CODEC.parse(registryops, entry.getValue()).getOrThrow(JsonParseException::new);
++                if (decoded.isPresent()) {
++                    return new RecipeHolder<>(id, decoded.get().carrier());
 +                }
-+            }).filter(java.util.Objects::nonNull).toList();
-+
-+            for (RecipeHolder<?> recipeholder : parsedRecipes) {
-+                builder.put(recipeholder.value().getType(), recipeholder);
-+                builder1.put(recipeholder.id(), recipeholder);
-+            }
-+        } else {
-+            for (Entry<ResourceLocation, JsonElement> entry : p_44037_.entrySet()) {
-+                ResourceLocation resourcelocation = entry.getKey();
-+                if (resourcelocation.getPath().startsWith("_")) continue; //Forge: filter anything beginning with "_" as it's used for metadata.
-+
-+                try {
-+                    var decoded = Recipe.CONDITIONAL_CODEC.parse(registryops, entry.getValue()).getOrThrow(JsonParseException::new);
-+                    decoded.ifPresentOrElse(r -> {
-+                    Recipe<?> recipe = r.carrier();
-+                    RecipeHolder<?> recipeholder = new RecipeHolder<>(resourcelocation, recipe);
-+                    builder.put(recipe.getType(), recipeholder);
-+                    builder1.put(resourcelocation, recipeholder);
-+                    }, () -> {
-+                        LOGGER.debug("Skipping loading recipe {} as its conditions were not met", resourcelocation);
-+                    });
-+                } catch (IllegalArgumentException | JsonParseException jsonparseexception) {
-+                    LOGGER.error("Parsing error loading recipe {}: {}", resourcelocation, jsonparseexception.getMessage());
-+                }
++                LOGGER.debug("Skipping loading recipe {} as its conditions were not met", id);
++            } catch (IllegalArgumentException | JsonParseException exception) {
++                parseFailed.set(true);
++                LOGGER.error("Parsing error loading recipe {}: {}", id, exception.getMessage());
              }
++            return null;
++        }).filter(java.util.Objects::nonNull).toList();
++
++        for (RecipeHolder<?> holder : parsedRecipes) {
++            builder.put(holder.value().getType(), holder);
++            builder1.put(holder.id(), holder);
          }
++        this.hasErrors = parseFailed.get();
  
+         this.byType = builder.build();
+         this.byName = builder1.build();
 @@ -91,9 +_,15 @@
          if (p_345826_.isEmpty()) {
              return Optional.empty();

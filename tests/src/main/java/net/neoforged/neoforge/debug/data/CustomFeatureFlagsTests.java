@@ -5,6 +5,7 @@
 
 package net.neoforged.neoforge.debug.data;
 
+import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackType;
@@ -52,8 +53,9 @@ public class CustomFeatureFlagsTests {
 
     @TestHolder(description = "Verifies that registered objects using a custom feature flag are not accessible without the feature flag being enabled", enabledByDefault = true)
     static void testFeatureGating(final DynamicTest test) {
+        var gatingPack = ResourceLocation.fromNamespaceAndPath("neotests", "feature_flag_test_packs/gating_test_pack");
         test.framework().modEventBus().addListener((AddPackFindersEvent event) -> event.addPackFinders(
-                ResourceLocation.fromNamespaceAndPath("neotests", "feature_flag_test_packs/gating_test_pack"),
+                gatingPack,
                 PackType.SERVER_DATA,
                 Component.literal("Custom FeatureFlag gating test pack"),
                 PackSource.FEATURE,
@@ -76,6 +78,18 @@ public class CustomFeatureFlagsTests {
 
         test.eventListeners().forge().addListener((ServerStartedEvent event) -> {
             FeatureFlagSet flagSet = event.getServer().getLevel(Level.OVERWORLD).enabledFeatures();
+            if (event.getServer() instanceof GameTestServer) {
+                // GameTestServer enables every registered feature, including the negative controls.
+                // Check the flags requested by the actual selected test pack in this environment.
+                var pack = event.getServer().getPackRepository().getSelectedPacks().stream()
+                        .filter(candidate -> candidate.getId().equals("mod/" + gatingPack))
+                        .findFirst();
+                if (pack.isEmpty() || !pack.get().getRequestedFeatures().isSubsetOf(flagSet)) {
+                    test.fail("The gating test pack and its requested features must be enabled");
+                    return;
+                }
+                flagSet = pack.get().getRequestedFeatures();
+            }
             if (!baseRangeEnabledTestItem.get().isEnabled(flagSet)) {
                 test.fail("Item with enabled custom flag in base mask range was unexpectedly disabled");
             } else if (baseRangeDisabledTestItem.get().isEnabled(flagSet)) {

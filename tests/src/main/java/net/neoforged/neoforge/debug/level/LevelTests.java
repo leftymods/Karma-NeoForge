@@ -5,19 +5,61 @@
 
 package net.neoforged.neoforge.debug.level;
 
+import com.mojang.authlib.GameProfile;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.PlayerChunkSender;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
+import net.neoforged.neoforge.common.util.FakePlayer;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.testframework.DynamicTest;
 import net.neoforged.testframework.annotation.ForEachTest;
 import net.neoforged.testframework.annotation.TestHolder;
 import net.neoforged.testframework.gametest.EmptyTemplate;
+import net.neoforged.testframework.gametest.ExtendedGameTestHelper;
 
 @ForEachTest(groups = LevelTests.GROUP)
 public class LevelTests {
     public static final String GROUP = "level";
+
+    @GameTest
+    @EmptyTemplate
+    @TestHolder(description = "Local chunk batches respect the client quota and prioritize nearby chunks")
+    static void localChunkBatchQuota(ExtendedGameTestHelper helper) {
+        var level = helper.getLevel();
+        var map = level.getChunkSource().chunkMap;
+        var origin = helper.absolutePos(BlockPos.ZERO);
+        var center = new ChunkPos(origin);
+        var positions = ChunkPos.rangeClosed(center, 1).toList();
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(positions.stream().allMatch(pos -> map.getChunkToSend(pos.toLong()) != null), "Waiting for ticking chunks"))
+                .thenExecute(() -> {
+                    var player = new FakePlayer(level, new GameProfile(UUID.randomUUID(), "ChunkTest"));
+                    player.setPos(origin.getCenter());
+                    var sender = new PlayerChunkSender(true);
+                    sender.markChunkPendingToSend(level.getChunkAt(origin));
+                    sender.sendNextChunks(player);
+                    sender.onChunkBatchReceivedByClient(8);
+                    positions.forEach(pos -> sender.markChunkPendingToSend(level.getChunk(pos.x, pos.z)));
+                    sender.sendNextChunks(player);
+                    var pending = positions.stream().filter(pos -> sender.isPending(pos.toLong())).toList();
+                    helper.assertTrue(pending.size() == 1, "Expected one pending chunk after sending eight");
+                    helper.assertTrue(center.distanceSquared(pending.getFirst()) == 2, "Expected a corner chunk to be sent last");
+                    sender.sendNextChunks(player);
+                    helper.assertFalse(sender.isPending(pending.getFirst().toLong()), "The next batch should send the remaining chunk");
+                    sender.onChunkBatchReceivedByClient(2);
+                    sender.onChunkBatchReceivedByClient(2);
+                    sender.onChunkBatchReceivedByClient(16); // No batch left to acknowledge.
+                    positions.forEach(pos -> sender.markChunkPendingToSend(level.getChunk(pos.x, pos.z)));
+                    sender.sendNextChunks(player);
+                    helper.assertTrue(positions.stream().filter(pos -> sender.isPending(pos.toLong())).count() == 7, "Expected the slow client's quota of two");
+                })
+                .thenSucceed();
+    }
 
     /**
      * Simple test to ensure custom game rules can be registered correctly and used in game.

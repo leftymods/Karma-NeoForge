@@ -1,6 +1,6 @@
 --- a/net/minecraft/client/sounds/SoundManager.java
 +++ b/net/minecraft/client/sounds/SoundManager.java
-@@ -75,32 +_,35 @@
+@@ -75,32 +_,32 @@
          soundmanager$preparations.listResources(p_120356_);
          p_120357_.pop();
  
@@ -18,42 +18,43 @@
 -
 -                        for (Entry<String, SoundEventRegistration> entry : map.entrySet()) {
 -                            soundmanager$preparations.handleRegistration(ResourceLocation.fromNamespaceAndPath(s, entry.getKey()), entry.getValue());
-+        java.util.List<String> namespaces = new java.util.ArrayList<>(p_120356_.getNamespaces());
-+        java.util.List<java.util.AbstractMap.SimpleImmutableEntry<String, java.util.List<Map<String, SoundEventRegistration>>>> parsedByNs =
-+            namespaces.parallelStream().map(ns -> {
-+                java.util.List<Map<String, SoundEventRegistration>> maps = new java.util.ArrayList<>();
-+                try {
-+                    for (Resource resource : p_120356_.getResourceStack(ResourceLocation.fromNamespaceAndPath(ns, "sounds.json"))) {
-+                        try (Reader reader = resource.openAsReader()) {
-+                            Map<String, SoundEventRegistration> map = GsonHelper.fromJson(GSON, reader, SOUND_EVENT_REGISTRATION_TYPE);
-+                            if (map != null && !map.isEmpty()) {
-+                                maps.add(map);
-+                            }
-+                        } catch (RuntimeException runtimeexception) {
-+                            LOGGER.warn("Invalid {} in resourcepack: '{}'", "sounds.json", resource.sourcePackId(), runtimeexception);
-                         }
+-                        }
 -
 -                        p_120357_.pop();
 -                    } catch (RuntimeException runtimeexception) {
 -                        LOGGER.warn("Invalid {} in resourcepack: '{}'", "sounds.json", resource.sourcePackId(), runtimeexception);
++        record SoundFile(String namespace, String pack, Map<String, SoundEventRegistration> entries) {}
++        // Parse namespaces in parallel, but register each stack in pack priority order.
++        var files = new java.util.ArrayList<>(p_120356_.getNamespaces()).parallelStream().flatMap(namespace -> {
++            var stack = new java.util.ArrayList<SoundFile>();
++            for (Resource resource : p_120356_.getResourceStack(ResourceLocation.fromNamespaceAndPath(namespace, "sounds.json"))) {
++                try (Reader reader = resource.openAsReader()) {
++                    Map<String, SoundEventRegistration> entries = GsonHelper.fromJson(GSON, reader, SOUND_EVENT_REGISTRATION_TYPE);
++                    if (entries != null && !entries.isEmpty()) {
++                        stack.add(new SoundFile(namespace, resource.sourcePackId(), entries));
                      }
-+                } catch (IOException ioexception) {
-+                }
-+                return maps.isEmpty() ? null : new java.util.AbstractMap.SimpleImmutableEntry<>(ns, maps);
-+            }).filter(java.util.Objects::nonNull).toList();
- 
--                    p_120357_.pop();
-+        for (int idx = 0, size = parsedByNs.size(); idx < size; idx++) {
-+            var nsEntry = parsedByNs.get(idx);
-+            String s = nsEntry.getKey();
-+            p_120357_.push(s);
-+            for (Map<String, SoundEventRegistration> map : nsEntry.getValue()) {
-+                for (Entry<String, SoundEventRegistration> entry : map.entrySet()) {
-+                    soundmanager$preparations.handleRegistration(ResourceLocation.fromNamespaceAndPath(s, entry.getKey()), entry.getValue());
-                 }
--            } catch (IOException ioexception) {
-             }
 -
+-                    p_120357_.pop();
+-                }
+-            } catch (IOException ioexception) {
+-            }
+-
++                } catch (IOException | RuntimeException exception) {
++                    LOGGER.warn("Failed to read {}:sounds.json from pack {}", namespace, resource.sourcePackId(), exception);
++                }
++            }
++            return stack.stream();
++        }).toList();
++
++        for (var file : files) {
++            p_120357_.push(file.namespace());
++            for (Entry<String, SoundEventRegistration> entry : file.entries().entrySet()) {
++                try {
++                    soundmanager$preparations.handleRegistration(ResourceLocation.fromNamespaceAndPath(file.namespace(), entry.getKey()), entry.getValue());
++                } catch (RuntimeException exception) {
++                    LOGGER.warn("Invalid sound {}:{} in pack {}", file.namespace(), entry.getKey(), file.pack(), exception);
++                }
++            }
              p_120357_.pop();
          }
  

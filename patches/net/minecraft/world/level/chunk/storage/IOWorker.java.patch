@@ -1,0 +1,208 @@
+--- a/net/minecraft/world/level/chunk/storage/IOWorker.java
++++ b/net/minecraft/world/level/chunk/storage/IOWorker.java
+@@ -90,36 +_,38 @@
+         }
+     }
+ 
+-    private CompletableFuture<BitSet> createOldDataForRegion(int p_223490_, int p_223491_) {
+-        return CompletableFuture.supplyAsync(
+-            () -> {
+-                ChunkPos chunkpos = ChunkPos.minFromRegion(p_223490_, p_223491_);
+-                ChunkPos chunkpos1 = ChunkPos.maxFromRegion(p_223490_, p_223491_);
+-                BitSet bitset = new BitSet();
+-                ChunkPos.rangeClosed(chunkpos, chunkpos1)
+-                    .forEach(
+-                        p_223480_ -> {
+-                            CollectFields collectfields = new CollectFields(
+-                                new FieldSelector(IntTag.TYPE, "DataVersion"), new FieldSelector(CompoundTag.TYPE, "blending_data")
+-                            );
+-
+-                            try {
+-                                this.scanChunk(p_223480_, collectfields).join();
+-                            } catch (Exception exception) {
+-                                LOGGER.warn("Failed to scan chunk {}", p_223480_, exception);
+-                                return;
+-                            }
+-
+-                            if (collectfields.getResult() instanceof CompoundTag compoundtag && this.isOldChunk(compoundtag)) {
+-                                int i = p_223480_.getRegionLocalZ() * 32 + p_223480_.getRegionLocalX();
+-                                bitset.set(i);
+-                            }
+-                        }
+-                    );
+-                return bitset;
+-            },
+-            Util.backgroundExecutor()
+-        );
++    private CompletableFuture<BitSet> createOldDataForRegion(int regionX, int regionZ) {
++        // Keep one row in flight. No background worker waits on each of the 1024 mailbox reads.
++        ChunkPos origin = ChunkPos.minFromRegion(regionX, regionZ);
++        CompletableFuture<BitSet> result = CompletableFuture.completedFuture(new BitSet(1024));
++        for (int row = 0; row < 32; row++) {
++            int z = row;
++            result = result.thenCompose(bits -> this.scanRegionRow(origin, z, bits));
++        }
++        return result;
++    }
++
++    private CompletableFuture<BitSet> scanRegionRow(ChunkPos origin, int z, BitSet bits) {
++        if (this.shutdownRequested.get()) return CompletableFuture.failedFuture(new IOException("Chunk storage is closed"));
++        CompletableFuture<?>[] scans = new CompletableFuture<?>[32];
++        for (int x = 0; x < 32; x++) {
++            ChunkPos pos = new ChunkPos(origin.x + x, origin.z + z);
++            CollectFields fields = new CollectFields(
++                new FieldSelector(IntTag.TYPE, "DataVersion"), new FieldSelector(CompoundTag.TYPE, "blending_data")
++            );
++            int index = z * 32 + x;
++            scans[x] = this.scanChunk(pos, fields).handle((unused, failure) -> {
++                if (failure != null) {
++                    if (!this.shutdownRequested.get()) LOGGER.warn("Failed to scan chunk {}", pos, failure);
++                } else if (fields.getResult() instanceof CompoundTag tag && this.isOldChunk(tag)) {
++                    synchronized (bits) {
++                        bits.set(index);
++                    }
++                }
++                return null;
++            });
++        }
++        return CompletableFuture.allOf(scans).thenApply(unused -> bits);
+     }
+ 
+     private boolean isOldChunk(CompoundTag p_223485_) {
+@@ -134,21 +_,52 @@
+         }).thenCompose(Function.identity());
+     }
+ 
+-    public CompletableFuture<Optional<CompoundTag>> loadAsync(ChunkPos p_156588_) {
+-        return this.submitTask(() -> {
+-            IOWorker.PendingStore ioworker$pendingstore = this.pendingWrites.get(p_156588_);
+-            if (ioworker$pendingstore != null) {
+-                return Either.left(Optional.ofNullable(ioworker$pendingstore.copyData()));
+-            } else {
+-                try {
+-                    CompoundTag compoundtag = this.storage.read(p_156588_);
+-                    return Either.left(Optional.ofNullable(compoundtag));
+-                } catch (Exception exception) {
+-                    LOGGER.warn("Failed to read chunk {}", p_156588_, exception);
+-                    return Either.right(exception);
+-                }
+-            }
++    // Shared across dimensions. A full pool falls back to the mailbox instead of queuing more buffers.
++    private static final int DECODE_THREADS = Math.clamp(Integer.getInteger("karma.chunkDecodeThreads", Runtime.getRuntime().availableProcessors() / 3), 0, 8);
++    private static final java.util.concurrent.Semaphore DECODE_SLOTS = new java.util.concurrent.Semaphore(DECODE_THREADS);
++
++    public CompletableFuture<Optional<CompoundTag>> loadAsync(ChunkPos pos) {
++        return this.<CompletableFuture<Optional<CompoundTag>>>submitTask(() -> {
++            IOWorker.PendingStore pending = this.pendingWrites.get(pos);
++            if (pending != null) {
++                return Either.left(CompletableFuture.completedFuture(Optional.ofNullable(pending.copyData())));
++            }
++            try {
++                if (DECODE_THREADS == 0) {
++                    return Either.left(CompletableFuture.completedFuture(Optional.ofNullable(this.storage.read(pos))));
++                }
++                var input = this.storage.openChunkInput(pos);
++                if (input == null) {
++                    return Either.left(CompletableFuture.completedFuture(Optional.empty()));
++                }
++                if (input instanceof RegionFile.BufferedChunkInput && DECODE_SLOTS.tryAcquire()) {
++                    try {
++                        return Either.left(CompletableFuture.supplyAsync(() -> {
++                            try {
++                                return decodeChunk(input);
++                            } finally {
++                                DECODE_SLOTS.release();
++                            }
++                        }, Util.ioPool()));
++                    } catch (java.util.concurrent.RejectedExecutionException rejected) {
++                        DECODE_SLOTS.release();
++                    }
++                }
++                return Either.left(CompletableFuture.completedFuture(decodeChunk(input)));
++            } catch (Exception failure) {
++                return Either.right(failure);
++            }
++        }).thenCompose(Function.identity()).whenComplete((value, failure) -> {
++            if (failure != null) LOGGER.warn("Failed to read chunk {}", pos, failure);
+         });
++    }
++
++    private static Optional<CompoundTag> decodeChunk(java.io.DataInputStream input) {
++        try (input) {
++            return Optional.of(net.minecraft.nbt.NbtIo.read(input));
++        } catch (IOException failure) {
++            throw new java.util.concurrent.CompletionException(failure);
++        }
+     }
+ 
+     public CompletableFuture<Void> synchronize(boolean p_182499_) {
+@@ -191,16 +_,27 @@
+     }
+ 
+     private <T> CompletableFuture<T> submitTask(Supplier<Either<T, Exception>> p_63546_) {
+-        return this.mailbox.askEither(p_223483_ -> new StrictQueue.IntRunnable(IOWorker.Priority.FOREGROUND.ordinal(), () -> {
+-                if (!this.shutdownRequested.get()) {
+-                    p_223483_.tell(p_63546_.get());
+-                }
+-
+-                this.tellStorePending();
++        synchronized (this.shutdownRequested) {
++            if (this.shutdownRequested.get()) {
++                return CompletableFuture.failedFuture(new IOException("Chunk storage is closed"));
++            }
++            return this.mailbox.askEither(reply -> new StrictQueue.IntRunnable(IOWorker.Priority.FOREGROUND.ordinal(), () -> {
++                try {
++                    reply.tell(p_63546_.get());
++                } catch (Exception failure) {
++                    reply.tell(Either.right(failure));
++                } finally {
++                    this.tellStorePending();
++                }
+             }));
+-    }
++        }
++    }
++
++    // Only the mailbox thread accesses this flag. A burst of scans needs at most one pending store task.
++    private boolean storeQueued;
+ 
+     private void storePendingChunk() {
++        this.storeQueued = false;
+         if (!this.pendingWrites.isEmpty()) {
+             Iterator<Entry<ChunkPos, IOWorker.PendingStore>> iterator = this.pendingWrites.entrySet().iterator();
+             Entry<ChunkPos, IOWorker.PendingStore> entry = iterator.next();
+@@ -211,6 +_,8 @@
+     }
+ 
+     private void tellStorePending() {
++        if (this.storeQueued || this.pendingWrites.isEmpty()) return;
++        this.storeQueued = true;
+         this.mailbox.tell(new StrictQueue.IntRunnable(IOWorker.Priority.BACKGROUND.ordinal(), this::storePendingChunk));
+     }
+ 
+@@ -226,15 +_,16 @@
+ 
+     @Override
+     public void close() throws IOException {
+-        if (this.shutdownRequested.compareAndSet(false, true)) {
+-            this.mailbox.ask(p_223467_ -> new StrictQueue.IntRunnable(IOWorker.Priority.SHUTDOWN.ordinal(), () -> p_223467_.tell(Unit.INSTANCE))).join();
+-            this.mailbox.close();
+-
+-            try {
+-                this.storage.close();
+-            } catch (Exception exception) {
+-                LOGGER.error("Failed to close storage", (Throwable)exception);
+-            }
++        synchronized (this.shutdownRequested) {
++            if (!this.shutdownRequested.compareAndSet(false, true)) return;
++        }
++        this.mailbox.ask(p_223467_ -> new StrictQueue.IntRunnable(IOWorker.Priority.SHUTDOWN.ordinal(), () -> p_223467_.tell(Unit.INSTANCE))).join();
++        this.mailbox.close();
++
++        try {
++            this.storage.close();
++        } catch (Exception exception) {
++            LOGGER.error("Failed to close storage", (Throwable)exception);
+         }
+     }
+ 

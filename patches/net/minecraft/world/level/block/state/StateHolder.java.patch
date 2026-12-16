@@ -1,21 +1,11 @@
 --- a/net/minecraft/world/level/block/state/StateHolder.java
 +++ b/net/minecraft/world/level/block/state/StateHolder.java
-@@ -2,7 +_,9 @@
- 
- import com.google.common.collect.ArrayTable;
- import com.google.common.collect.HashBasedTable;
-+import com.google.common.collect.ImmutableTable;
- import com.google.common.collect.Table;
-+import com.google.common.collect.Tables;
- import com.mojang.serialization.Codec;
- import com.mojang.serialization.MapCodec;
- import it.unimi.dsi.fastutil.objects.Reference2ObjectArrayMap;
-@@ -148,7 +_,271 @@
+@@ -148,7 +_,114 @@
                  }
              }
  
 -            this.neighbours = (Table<Property<?>, Comparable<?>, S>)(table.isEmpty() ? table : ArrayTable.create(table));
-+            this.neighbours = (Table<Property<?>, Comparable<?>, S>)(table.isEmpty() ? ImmutableTable.of() : ArrayTable.create(table));
++            this.neighbours = (Table<Property<?>, Comparable<?>, S>)(table.isEmpty() ? com.google.common.collect.ImmutableTable.of() : ArrayTable.create(table));
 +        }
 +    }
 +
@@ -23,16 +13,15 @@
 +        if (this.neighbours != null) {
 +            throw new IllegalStateException();
 +        }
-+        this.neighbours = layout.isEmpty() ? ImmutableTable.of() : new CompactNeighbourTable<>(layout, stateIndex);
++        this.neighbours = layout.isEmpty() ? com.google.common.collect.ImmutableTable.of() : new CompactNeighbourTable<>(layout, stateIndex);
 +    }
 +
 +    static final class CompactNeighbourLayout<S> {
 +        final Property<?>[] properties;
 +        final Object[][] possibleValues;
 +        final int[] strides;
-+        final S[] states;
++        final java.util.List<S> states;
 +
-+        @SuppressWarnings("unchecked")
 +        CompactNeighbourLayout(Collection<Property<?>> propertyCollection, java.util.List<S> stateList) {
 +            int propCount = propertyCollection.size();
 +            this.properties = propertyCollection.toArray(new Property<?>[propCount]);
@@ -45,11 +34,11 @@
 +                this.possibleValues[i] = vals;
 +                stride *= vals.length;
 +            }
-+            this.states = (S[]) stateList.toArray();
++            this.states = stateList;
 +        }
 +
 +        boolean isEmpty() {
-+            return this.properties.length == 0 || this.states.length <= 1;
++            return this.properties.length == 0 || this.states.size() <= 1;
 +        }
 +
 +        int propertyIndex(Object rowKey) {
@@ -72,7 +61,7 @@
 +        }
 +    }
 +
-+    private static final class CompactNeighbourTable<S> implements Table<Property<?>, Comparable<?>, S> {
++    private static final class CompactNeighbourTable<S> extends com.google.common.collect.ForwardingTable<Property<?>, Comparable<?>, S> {
 +        private final CompactNeighbourLayout<S> layout;
 +        private final int stateIndex;
 +
@@ -101,7 +90,7 @@
 +            if (valIdx == curValIdx) {
 +                return null;
 +            }
-+            return this.layout.states[this.stateIndex + (valIdx - curValIdx) * stride];
++            return this.layout.states.get(this.stateIndex + (valIdx - curValIdx) * stride);
 +        }
 +
 +        @Override
@@ -109,177 +98,21 @@
 +            return this.get(rowKey, columnKey) != null;
 +        }
 +
++        // State transitions use get() directly. Build the full view only for other Table operations.
 +        @Override
-+        public boolean containsRow(@Nullable Object rowKey) {
-+            return rowKey != null && this.layout.propertyIndex(rowKey) >= 0;
-+        }
-+
-+        @Override
-+        public boolean containsColumn(@Nullable Object columnKey) {
-+            if (columnKey == null) {
-+                return false;
-+            }
-+            for (int i = 0; i < this.layout.properties.length; i++) {
-+                if (this.get(this.layout.properties[i], columnKey) != null) {
-+                    return true;
-+                }
-+            }
-+            return false;
-+        }
-+
-+        @Override
-+        public boolean containsValue(@Nullable Object value) {
-+            if (value == null) {
-+                return false;
-+            }
++        protected Table<Property<?>, Comparable<?>, S> delegate() {
++            var table = com.google.common.collect.ImmutableTable.<Property<?>, Comparable<?>, S>builder();
 +            for (int p = 0; p < this.layout.properties.length; p++) {
-+                int count = this.layout.possibleValues[p].length;
++                Object[] values = this.layout.possibleValues[p];
 +                int stride = this.layout.strides[p];
-+                int curValIdx = (this.stateIndex / stride) % count;
-+                for (int v = 0; v < count; v++) {
-+                    if (v != curValIdx && value.equals(this.layout.states[this.stateIndex + (v - curValIdx) * stride])) {
-+                        return true;
++                int current = (this.stateIndex / stride) % values.length;
++                for (int v = 0; v < values.length; v++) {
++                    if (v != current) {
++                        table.put(this.layout.properties[p], (Comparable<?>)values[v], this.layout.states.get(this.stateIndex + (v - current) * stride));
 +                    }
 +                }
 +            }
-+            return false;
-+        }
-+
-+        @Override
-+        public boolean isEmpty() {
-+            return this.size() == 0;
-+        }
-+
-+        @Override
-+        public int size() {
-+            int total = 0;
-+            for (Object[] vals : this.layout.possibleValues) {
-+                total += vals.length - 1;
-+            }
-+            return total;
-+        }
-+
-+        @Override
-+        public void clear() {
-+            throw new UnsupportedOperationException();
-+        }
-+
-+        @Override
-+        public S put(Property<?> rowKey, Comparable<?> columnKey, S value) {
-+            throw new UnsupportedOperationException();
-+        }
-+
-+        @Override
-+        public void putAll(Table<? extends Property<?>, ? extends Comparable<?>, ? extends S> table) {
-+            throw new UnsupportedOperationException();
-+        }
-+
-+        @Override
-+        public S remove(@Nullable Object rowKey, @Nullable Object columnKey) {
-+            throw new UnsupportedOperationException();
-+        }
-+
-+        @Override
-+        public Map<Comparable<?>, S> row(Property<?> rowKey) {
-+            int propIdx = this.layout.propertyIndex(rowKey);
-+            if (propIdx < 0) {
-+                return Collections.emptyMap();
-+            }
-+            Object[] vals = this.layout.possibleValues[propIdx];
-+            int stride = this.layout.strides[propIdx];
-+            int curValIdx = (this.stateIndex / stride) % vals.length;
-+            Map<Comparable<?>, S> map = new Reference2ObjectArrayMap<>(vals.length - 1);
-+            for (int i = 0; i < vals.length; i++) {
-+                if (i != curValIdx) {
-+                    map.put((Comparable<?>) vals[i], this.layout.states[this.stateIndex + (i - curValIdx) * stride]);
-+                }
-+            }
-+            return Collections.unmodifiableMap(map);
-+        }
-+
-+        @Override
-+        public Map<Property<?>, S> column(Comparable<?> columnKey) {
-+            Map<Property<?>, S> map = new Reference2ObjectArrayMap<>();
-+            for (int i = 0; i < this.layout.properties.length; i++) {
-+                S s = this.get(this.layout.properties[i], columnKey);
-+                if (s != null) {
-+                    map.put(this.layout.properties[i], s);
-+                }
-+            }
-+            return Collections.unmodifiableMap(map);
-+        }
-+
-+        @Override
-+        public java.util.Set<Table.Cell<Property<?>, Comparable<?>, S>> cellSet() {
-+            java.util.LinkedHashSet<Table.Cell<Property<?>, Comparable<?>, S>> cells = new java.util.LinkedHashSet<>(this.size());
-+            for (int p = 0; p < this.layout.properties.length; p++) {
-+                Property<?> prop = this.layout.properties[p];
-+                Object[] vals = this.layout.possibleValues[p];
-+                int stride = this.layout.strides[p];
-+                int curValIdx = (this.stateIndex / stride) % vals.length;
-+                for (int v = 0; v < vals.length; v++) {
-+                    if (v != curValIdx) {
-+                        cells.add(Tables.immutableCell(
-+                            prop,
-+                            (Comparable<?>) vals[v],
-+                            this.layout.states[this.stateIndex + (v - curValIdx) * stride]
-+                        ));
-+                    }
-+                }
-+            }
-+            return Collections.unmodifiableSet(cells);
-+        }
-+
-+        @Override
-+        public java.util.Set<Property<?>> rowKeySet() {
-+            return this.rowMap().keySet();
-+        }
-+
-+        @Override
-+        public java.util.Set<Comparable<?>> columnKeySet() {
-+            return this.columnMap().keySet();
-+        }
-+
-+        @Override
-+        public Collection<S> values() {
-+            java.util.ArrayList<S> list = new java.util.ArrayList<>(this.size());
-+            for (int p = 0; p < this.layout.properties.length; p++) {
-+                int count = this.layout.possibleValues[p].length;
-+                int stride = this.layout.strides[p];
-+                int curValIdx = (this.stateIndex / stride) % count;
-+                for (int v = 0; v < count; v++) {
-+                    if (v != curValIdx) {
-+                        list.add(this.layout.states[this.stateIndex + (v - curValIdx) * stride]);
-+                    }
-+                }
-+            }
-+            return Collections.unmodifiableList(list);
-+        }
-+
-+        @Override
-+        public Map<Property<?>, Map<Comparable<?>, S>> rowMap() {
-+            Map<Property<?>, Map<Comparable<?>, S>> map = new Reference2ObjectArrayMap<>(this.layout.properties.length);
-+            for (Property<?> prop : this.layout.properties) {
-+                map.put(prop, this.row(prop));
-+            }
-+            return Collections.unmodifiableMap(map);
-+        }
-+
-+        @Override
-+        public Map<Comparable<?>, Map<Property<?>, S>> columnMap() {
-+            java.util.LinkedHashMap<Comparable<?>, Map<Property<?>, S>> map = new java.util.LinkedHashMap<>();
-+            for (Object[] vals : this.layout.possibleValues) {
-+                for (Object val : vals) {
-+                    Comparable<?> c = (Comparable<?>) val;
-+                    if (!map.containsKey(c)) {
-+                        Map<Property<?>, S> col = this.column(c);
-+                        if (!col.isEmpty()) {
-+                            map.put(c, col);
-+                        }
-+                    }
-+                }
-+            }
-+            return Collections.unmodifiableMap(map);
++            return table.build();
          }
      }
  

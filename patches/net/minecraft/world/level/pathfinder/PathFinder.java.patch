@@ -1,15 +1,24 @@
 --- a/net/minecraft/world/level/pathfinder/PathFinder.java
 +++ b/net/minecraft/world/level/pathfinder/PathFinder.java
-@@ -38,13 +_,19 @@
-         if (node == null) {
-             return null;
-         } else {
+@@ -34,20 +_,27 @@
+     public Path findPath(PathNavigationRegion p_77428_, Mob p_77429_, Set<BlockPos> p_77430_, float p_77431_, int p_77432_, float p_77433_) {
+         this.openSet.clear();
+         this.nodeEvaluator.prepare(p_77428_, p_77429_);
+-        Node node = this.nodeEvaluator.getStart();
+-        if (node == null) {
+-            return null;
+-        } else {
 -            Map<Target, BlockPos> map = p_77430_.stream()
 -                .collect(
 -                    Collectors.toMap(
 -                        p_326774_ -> this.nodeEvaluator.getTarget((double)p_326774_.getX(), (double)p_326774_.getY(), (double)p_326774_.getZ()),
 -                        Function.identity()
 -                    )
++        try {
++            Node node = this.nodeEvaluator.getStart();
++            if (node == null || p_77430_.isEmpty()) {
++                return null;
++            }
 +            Map<Target, BlockPos> map;
 +            if (p_77430_.size() == 1) {
 +                BlockPos pos = p_77430_.iterator().next();
@@ -17,15 +26,20 @@
 +                    this.nodeEvaluator.getTarget((double)pos.getX(), (double)pos.getY(), (double)pos.getZ()),
 +                    pos
                  );
+-            Path path = this.findPath(p_77428_.getProfiler(), node, map, p_77431_, p_77432_, p_77433_);
 +            } else {
 +                map = new java.util.HashMap<>(p_77430_.size());
 +                for (BlockPos pos : p_77430_) {
 +                    map.put(this.nodeEvaluator.getTarget((double)pos.getX(), (double)pos.getY(), (double)pos.getZ()), pos);
 +                }
 +            }
-             Path path = this.findPath(p_77428_.getProfiler(), node, map, p_77431_, p_77432_, p_77433_);
++            return this.findPath(p_77428_.getProfiler(), node, map, p_77431_, p_77432_, p_77433_);
++        } finally {
              this.nodeEvaluator.done();
-             return path;
+-            return path;
+         }
+     }
+ 
 @@ -56,6 +_,7 @@
          p_164717_.push("find_path");
          p_164717_.markForCharting(MetricCategory.PATH_FINDING);
@@ -52,3 +66,21 @@
                  if (node.distanceManhattan(target) <= (float)p_164721_) {
                      target.setReached();
                      set2.add(target);
+@@ -137,14 +_,10 @@
+ 
+     private Path reconstructPath(Node p_77435_, BlockPos p_77436_, boolean p_77437_) {
+         List<Node> list = Lists.newArrayList();
+-        Node node = p_77435_;
+-        list.add(0, p_77435_);
+-
+-        while (node.cameFrom != null) {
+-            node = node.cameFrom;
+-            list.add(0, node);
++        for (Node node = p_77435_; node != null; node = node.cameFrom) {
++            list.add(node);
+         }
+-
++        java.util.Collections.reverse(list);
+         return new Path(list, p_77436_, p_77437_);
+     }
+ }

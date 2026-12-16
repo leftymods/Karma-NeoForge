@@ -1,17 +1,6 @@
 --- a/net/minecraft/util/ThreadingDetector.java
 +++ b/net/minecraft/util/ThreadingDetector.java
-@@ -3,9 +_,7 @@
- import com.mojang.logging.LogUtils;
- import java.util.Arrays;
- import java.util.Objects;
--import java.util.concurrent.Semaphore;
--import java.util.concurrent.locks.Lock;
--import java.util.concurrent.locks.ReentrantLock;
-+import java.util.concurrent.atomic.AtomicReference;
- import java.util.stream.Collectors;
- import java.util.stream.Stream;
- import javax.annotation.Nullable;
-@@ -17,57 +_,24 @@
+@@ -17,56 +_,29 @@
  public class ThreadingDetector {
      private static final Logger LOGGER = LogUtils.getLogger();
      private final String name;
@@ -21,7 +10,9 @@
 -    private volatile Thread threadThatFailedToAcquire;
 -    @Nullable
 -    private volatile ReportedException fullException;
-+    private final AtomicReference<Thread> owner = new AtomicReference<>();
++    private final java.util.concurrent.atomic.AtomicReference<Thread> owner = new java.util.concurrent.atomic.AtomicReference<>();
++    // Only the owner can access the depth, up to and including its final release.
++    private int depth;
  
      public ThreadingDetector(String p_199415_) {
          this.name = p_199415_;
@@ -48,13 +39,13 @@
 -        } finally {
 -            if (!flag) {
 -                this.stackTraceLock.unlock();
+-            }
 +        Thread current = Thread.currentThread();
-+        if (!this.owner.compareAndSet(null, current)) {
-+            Thread existing = this.owner.get();
-+            if (existing != current) {
-+                throw makeThreadingException(this.name, existing);
-             }
++        Thread existing = this.owner.compareAndExchange(null, current);
++        if (existing != null && existing != current) {
++            throw makeThreadingException(this.name, existing);
          }
++        this.depth++;
      }
  
      public void checkAndUnlock() {
@@ -71,8 +62,11 @@
 -            this.lock.release();
 -        } finally {
 -            this.stackTraceLock.unlock();
--        }
-+        this.owner.lazySet(null);
++        if (this.owner.get() != Thread.currentThread()) {
++            throw new IllegalStateException("Cannot release " + this.name + " without owning it");
++        }
++        if (--this.depth == 0) {
++            this.owner.lazySet(null);
+         }
      }
  
-     public static ReportedException makeThreadingException(String p_199418_, @Nullable Thread p_199419_) {

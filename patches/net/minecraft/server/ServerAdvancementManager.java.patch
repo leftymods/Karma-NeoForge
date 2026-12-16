@@ -15,7 +15,7 @@
 -                LOGGER.error("Parsing error loading custom advancement {}: {}", p_337529_, exception.getMessage());
 +        RegistryOps<JsonElement> registryops = this.makeConditionalOps(); // Neo: add condition context
 +        Builder<ResourceLocation, AdvancementHolder> builder = ImmutableMap.builderWithExpectedSize(p_136034_.size());
-+        if (p_136034_.size() >= 64) {
++        if (p_136034_.size() >= 64 && Boolean.getBoolean("karma.parallelModCodecs")) {
 +            java.util.List<AdvancementHolder> decoded = p_136034_.entrySet().parallelStream()
 +                .map(entry -> {
 +                    ResourceLocation id = entry.getKey();

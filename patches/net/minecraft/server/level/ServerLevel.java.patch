@@ -43,7 +43,7 @@
          if (!this.isDebug() && flag) {
              long k = this.getGameTime();
 +            long tickStartNanos = this.server.getCurrentTickStartNanos();
-+            long pendingDeadline = tickStartNanos > 0L ? tickStartNanos + 34_000_000L : 0L;
++            long pendingDeadline = tickStartNanos != 0L ? tickStartNanos + 18_000_000L : 0L;
              profilerfiller.push("blockTicks");
 -            this.blockTicks.tick(k, 65536, this::tickBlock);
 +            this.blockTicks.tick(k, 65536, this::tickBlock, pendingDeadline);

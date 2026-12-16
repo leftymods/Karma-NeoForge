@@ -1,5 +1,23 @@
 --- a/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java
 +++ b/net/minecraft/client/renderer/chunk/SectionRenderDispatcher.java
+@@ -52,14 +_,15 @@
+ 
+ @OnlyIn(Dist.CLIENT)
+ public class SectionRenderDispatcher {
+-    private static final int MAX_HIGH_PRIORITY_QUOTA = 2;
++    private static final int MAX_HIGH_PRIORITY_QUOTA = 4;
+     private final PriorityBlockingQueue<SectionRenderDispatcher.RenderSection.CompileTask> toBatchHighPriority = Queues.newPriorityBlockingQueue();
+     private final Queue<SectionRenderDispatcher.RenderSection.CompileTask> toBatchLowPriority = Queues.newLinkedBlockingDeque();
+-    private int highPriorityQuota = 2;
++    private int highPriorityQuota = MAX_HIGH_PRIORITY_QUOTA;
+     private final Queue<Runnable> toUpload = Queues.newConcurrentLinkedQueue();
+     final SectionBufferBuilderPack fixedBuffers;
+     private final SectionBufferBuilderPool bufferPool;
+     private volatile int toBatchCount;
++    private final java.util.concurrent.atomic.AtomicInteger pendingSubmissions = new java.util.concurrent.atomic.AtomicInteger();
+     private volatile boolean closed;
+     private final ProcessorMailbox<Runnable> mailbox;
+     private final Executor executor;
 @@ -91,36 +_,37 @@
      }
  
@@ -21,7 +39,25 @@
 -                    .whenComplete((p_296170_, p_294818_) -> {
 -                        if (p_294818_ != null) {
 -                            Minecraft.getInstance().delayCrash(CrashReport.forThrowable(p_294818_, "Batching sections"));
--                        } else {
++            if (sectionrenderdispatcher$rendersection$compiletask == null) {
++                break;
++            }
++            this.toBatchCount = this.toBatchHighPriority.size() + this.toBatchLowPriority.size();
++            if (sectionrenderdispatcher$rendersection$compiletask.isCancelled.get()) continue;
++            SectionBufferBuilderPack sectionbufferbuilderpack = Objects.requireNonNull(this.bufferPool.acquire());
++            CompletableFuture.supplyAsync(
++                    Util.wrapThreadWithTaskName(
++                        sectionrenderdispatcher$rendersection$compiletask.name(),
++                        () -> sectionrenderdispatcher$rendersection$compiletask.doTask(sectionbufferbuilderpack)
++                    ),
++                    this.executor
++                )
++                .thenCompose(p_296185_ -> (CompletionStage<SectionRenderDispatcher.SectionTaskResult>)p_296185_)
++                .whenComplete((p_296170_, p_294818_) -> {
++                    this.mailbox.tell(() -> {
++                        if (p_296170_ == SectionRenderDispatcher.SectionTaskResult.SUCCESSFUL) {
++                            sectionbufferbuilderpack.clearAll();
+                         } else {
 -                            this.mailbox.tell(() -> {
 -                                if (p_296170_ == SectionRenderDispatcher.SectionTaskResult.SUCCESSFUL) {
 -                                    sectionbufferbuilderpack.clearAll();
@@ -32,35 +68,15 @@
 -                                this.bufferPool.release(sectionbufferbuilderpack);
 -                                this.runTask();
 -                            });
--                        }
--                    });
-+            if (sectionrenderdispatcher$rendersection$compiletask == null) {
-+                break;
-             }
-+            SectionBufferBuilderPack sectionbufferbuilderpack = Objects.requireNonNull(this.bufferPool.acquire());
-+            this.toBatchCount = this.toBatchHighPriority.size() + this.toBatchLowPriority.size();
-+            CompletableFuture.supplyAsync(
-+                    Util.wrapThreadWithTaskName(
-+                        sectionrenderdispatcher$rendersection$compiletask.name(),
-+                        () -> sectionrenderdispatcher$rendersection$compiletask.doTask(sectionbufferbuilderpack)
-+                    ),
-+                    this.executor
-+                )
-+                .thenCompose(p_296185_ -> (CompletionStage<SectionRenderDispatcher.SectionTaskResult>)p_296185_)
-+                .whenComplete((p_296170_, p_294818_) -> {
++                            sectionbufferbuilderpack.discardAll();
+                         }
++
++                        this.bufferPool.release(sectionbufferbuilderpack);
++                        this.runTask();
+                     });
+-            }
 +                    if (p_294818_ != null) {
 +                        Minecraft.getInstance().delayCrash(CrashReport.forThrowable(p_294818_, "Batching sections"));
-+                    } else {
-+                        this.mailbox.tell(() -> {
-+                            if (p_296170_ == SectionRenderDispatcher.SectionTaskResult.SUCCESSFUL) {
-+                                sectionbufferbuilderpack.clearAll();
-+                            } else {
-+                                sectionbufferbuilderpack.discardAll();
-+                            }
-+
-+                            this.bufferPool.release(sectionbufferbuilderpack);
-+                            this.runTask();
-+                        });
 +                    }
 +                });
          }
@@ -71,7 +87,7 @@
              SectionRenderDispatcher.RenderSection.CompileTask sectionrenderdispatcher$rendersection$compiletask = this.toBatchLowPriority.poll();
              if (sectionrenderdispatcher$rendersection$compiletask != null) {
 -                this.highPriorityQuota = 2;
-+                this.highPriorityQuota = 4;
++                this.highPriorityQuota = MAX_HIGH_PRIORITY_QUOTA;
                  return sectionrenderdispatcher$rendersection$compiletask;
              }
          }
@@ -80,10 +96,19 @@
              return sectionrenderdispatcher$rendersection$compiletask1;
          } else {
 -            this.highPriorityQuota = 2;
-+            this.highPriorityQuota = 4;
++            this.highPriorityQuota = MAX_HIGH_PRIORITY_QUOTA;
              return this.toBatchLowPriority.poll();
          }
      }
+@@ -149,7 +_,7 @@
+     }
+ 
+     public int getToBatchCount() {
+-        return this.toBatchCount;
++        return this.pendingSubmissions.get() + this.toBatchCount;
+     }
+ 
+     public int getToUpload() {
 @@ -169,9 +_,19 @@
      }
  
@@ -95,17 +120,66 @@
 +            }
 +            return;
 +        }
-+        long deadline = Util.getNanos() + 2_000_000L;
-+        int uploaded = 0;
++        long uploadStart = Util.getNanos();
++        boolean uploaded = false;
          Runnable runnable;
 -        while ((runnable = this.toUpload.poll()) != null) {
-+        while ((uploaded < 4 || Util.getNanos() < deadline) && (runnable = this.toUpload.poll()) != null) {
++        while ((!uploaded || Util.getNanos() - uploadStart < 2_000_000L) && (runnable = this.toUpload.poll()) != null) {
              runnable.run();
-+            uploaded++;
++            uploaded = true;
          }
      }
  
-@@ -201,8 +_,12 @@
+@@ -184,44 +_,72 @@
+     }
+ 
+     public void schedule(SectionRenderDispatcher.RenderSection.CompileTask p_295825_) {
+-        if (!this.closed) {
+-            this.mailbox.tell(() -> {
+-                if (!this.closed) {
+-                    if (p_295825_.isHighPriority) {
+-                        this.toBatchHighPriority.offer(p_295825_);
+-                    } else {
+-                        this.toBatchLowPriority.offer(p_295825_);
+-                    }
+-
+-                    this.toBatchCount = this.toBatchHighPriority.size() + this.toBatchLowPriority.size();
+-                    this.runTask();
++        if (this.closed) {
++            p_295825_.cancel();
++            return;
++        }
++        // Count tasks before dispatch so a busy worker pool cannot hide the backlog from the renderer.
++        this.pendingSubmissions.incrementAndGet();
++        this.mailbox.tell(() -> {
++            try {
++                if (this.closed) {
++                    p_295825_.cancel();
++                    return;
+                 }
+-            });
++                if (p_295825_.isCancelled.get()) return;
++                if (p_295825_.isHighPriority) {
++                    this.toBatchHighPriority.offer(p_295825_);
++                } else {
++                    this.toBatchLowPriority.offer(p_295825_);
++                }
++                this.toBatchCount = this.toBatchHighPriority.size() + this.toBatchLowPriority.size();
++            } finally {
++                this.pendingSubmissions.decrementAndGet();
++            }
++            if (this.closed) this.clearBatchQueue();
++            else this.runTask();
++        });
++    }
++
++    private void queueUpload(Runnable upload) {
++        this.toUpload.add(upload);
++        // dispose() may have drained the queue while the worker was preparing this upload.
++        // Only the thread that removes it can run the closed branch and release its data.
++        if (this.closed && this.toUpload.remove(upload)) {
++            upload.run();
+         }
      }
  
      public CompletableFuture<Void> uploadSectionLayer(MeshData p_350732_, VertexBuffer p_294163_) {
@@ -120,7 +194,11 @@
                  p_350732_.close();
              } else {
                  p_294163_.bind();
-@@ -213,8 +_,12 @@
+                 p_294163_.upload(p_350732_);
+                 VertexBuffer.unbind();
+             }
+-        }, this.toUpload::add);
++        }, this::queueUpload);
      }
  
      public CompletableFuture<Void> uploadSectionIndexBuffer(ByteBufferBuilder.Result p_350933_, VertexBuffer p_350643_) {
@@ -135,6 +213,23 @@
                  p_350933_.close();
              } else {
                  p_350643_.bind();
+                 p_350643_.uploadIndexBuffer(p_350933_);
+                 VertexBuffer.unbind();
+             }
+-        }, this.toUpload::add);
++        }, this::queueUpload);
+     }
+ 
+     private void clearBatchQueue() {
+@@ -243,7 +_,7 @@
+     }
+ 
+     public boolean isQueueEmpty() {
+-        return this.toBatchCount == 0 && this.toUpload.isEmpty();
++        return this.getToBatchCount() == 0 && this.toUpload.isEmpty();
+     }
+ 
+     public void dispose() {
 @@ -441,14 +_,15 @@
  
          public SectionRenderDispatcher.RenderSection.CompileTask createCompileTask(RenderRegionCache p_295324_) {
@@ -157,8 +252,9 @@
          class RebuildTask extends SectionRenderDispatcher.RenderSection.CompileTask {
              @Nullable
              protected RenderChunkRegion region;
+-
 +            private final List<net.neoforged.neoforge.client.event.AddSectionGeometryEvent.AdditionalSectionRenderer> additionalRenderers;
- 
++
 +            @Deprecated
              public RebuildTask(double p_294400_, @Nullable RenderChunkRegion p_294382_, boolean p_295207_) {
 +                this(p_294400_, p_294382_, p_295207_, List.of());

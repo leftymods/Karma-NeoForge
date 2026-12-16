@@ -1,71 +1,17 @@
 --- a/net/minecraft/client/renderer/block/model/BakedQuad.java
 +++ b/net/minecraft/client/renderer/block/model/BakedQuad.java
-@@ -7,18 +_,72 @@
- 
- @OnlyIn(Dist.CLIENT)
- public class BakedQuad {
-+    private static final int VERTEX_CACHE_MAX_SIZE = 131072;
-+    private static final java.util.concurrent.ConcurrentHashMap<VertexKey, java.lang.ref.WeakReference<int[]>> VERTEX_CACHE =
-+        new java.util.concurrent.ConcurrentHashMap<>(16384);
-+
-+    private static final class VertexKey {
-+        final java.lang.ref.WeakReference<int[]> ref;
-+        final int hash;
-+
-+        VertexKey(int[] data) {
-+            this.ref = new java.lang.ref.WeakReference<>(data);
-+            this.hash = java.util.Arrays.hashCode(data);
-+        }
-+
-+        @Override
-+        public int hashCode() {
-+            return this.hash;
-+        }
-+
-+        @Override
-+        public boolean equals(Object obj) {
-+            if (this == obj) return true;
-+            if (!(obj instanceof VertexKey other)) return false;
-+            if (this.hash != other.hash) return false;
-+            int[] a = this.ref.get();
-+            int[] b = other.ref.get();
-+            return a != null && b != null && java.util.Arrays.equals(a, b);
-+        }
-+    }
-+
-+    private static int[] deduplicateVertices(int[] data) {
-+        if (data == null || data.length == 0) {
-+            return data;
-+        }
-+        if (VERTEX_CACHE.size() > VERTEX_CACHE_MAX_SIZE) {
-+            VERTEX_CACHE.clear();
-+        }
-+        VertexKey key = new VertexKey(data);
-+        java.lang.ref.WeakReference<int[]> existingRef = VERTEX_CACHE.putIfAbsent(key, key.ref);
-+        if (existingRef != null) {
-+            int[] existing = existingRef.get();
-+            if (existing != null) {
-+                return existing;
-+            }
-+            VERTEX_CACHE.replace(key, existingRef, key.ref);
-+        }
-+        return data;
-+    }
-+
-     protected final int[] vertices;
-     protected final int tintIndex;
+@@ -12,13 +_,19 @@
      protected final Direction direction;
      protected final TextureAtlasSprite sprite;
      private final boolean shade;
 +    private final boolean hasAmbientOcclusion;
  
      public BakedQuad(int[] p_111298_, int p_111299_, Direction p_111300_, TextureAtlasSprite p_111301_, boolean p_111302_) {
--        this.vertices = p_111298_;
 +        this(p_111298_, p_111299_, p_111300_, p_111301_, p_111302_, true);
 +    }
 +
 +    public BakedQuad(int[] p_111298_, int p_111299_, Direction p_111300_, TextureAtlasSprite p_111301_, boolean p_111302_, boolean hasAmbientOcclusion) {
-+        this.vertices = deduplicateVertices(p_111298_);
+         this.vertices = p_111298_;
          this.tintIndex = p_111299_;
          this.direction = p_111300_;
          this.sprite = p_111301_;

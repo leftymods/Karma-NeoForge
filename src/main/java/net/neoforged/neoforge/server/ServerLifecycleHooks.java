@@ -10,6 +10,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -168,7 +170,10 @@ public class ServerLifecycleHooks {
                 .map(Holder::value)
                 .toList();
 
+        final boolean checkPlacements = !FMLLoader.isProduction();
         final Set<EntityType<?>> entitiesWithoutPlacements = new HashSet<>();
+        record CategoryMismatch(EntityType<?> type, MobCategory addedAs) {}
+        var mismatches = new LinkedHashMap<CategoryMismatch, Set<ResourceLocation>>();
 
         // Apply sorted biome modifiers to each biome.
         final var biomeRegistry = registries.registryOrThrow(Registries.BIOME);
@@ -181,25 +186,17 @@ public class ServerLifecycleHooks {
                     biomeRegistry);
 
             final MobSpawnSettings mobSettings = biome.getMobSettings();
-            mobSettings.getSpawnerTypes().forEach(category -> {
-                mobSettings.getMobs(category).unwrap().forEach(data -> {
-                    if (SpawnPlacements.hasPlacement(data.type)) return;
-                    entitiesWithoutPlacements.add(data.type);
-                });
-            });
-
             for (MobCategory mobCategory : mobSettings.getSpawnerTypes()) {
                 for (MobSpawnSettings.SpawnerData spawnerData : mobSettings.getMobs(mobCategory).unwrap()) {
+                    if (checkPlacements && !SpawnPlacements.hasPlacement(spawnerData.type)) {
+                        entitiesWithoutPlacements.add(spawnerData.type);
+                    }
                     if (spawnerData.type.getCategory() != mobCategory) {
                         // Ignore vanilla bugged entries to reduce unneeded logging. See https://bugs.mojang.com/browse/MC-1788 for the Ocelot/Jungle vanilla bug.
                         boolean isVanillaBug = spawnerData.type == EntityType.OCELOT && (biomeHolder.is(Biomes.JUNGLE) || biomeHolder.is(Biomes.BAMBOO_JUNGLE));
                         if (!isVanillaBug) {
-                            LOGGER.warn("Detected {} that was registered with {} mob category but was added under {} mob category for {} biome! " +
-                                    "Mobs should be added to biomes under the same mob category that the mob was registered as to prevent mob cap spawning issues.",
-                                    BuiltInRegistries.ENTITY_TYPE.getKey(spawnerData.type),
-                                    spawnerData.type.getCategory(),
-                                    mobCategory,
-                                    biomeHolder.getKey().location());
+                            mismatches.computeIfAbsent(new CategoryMismatch(spawnerData.type, mobCategory), key -> new LinkedHashSet<>())
+                                    .add(biomeHolder.getKey().location());
                         }
                     }
                 }
@@ -210,12 +207,16 @@ public class ServerLifecycleHooks {
             levelStem.generator().refreshFeaturesPerStep();
         });
 
+        mismatches.forEach((entry, biomes) -> LOGGER.warn(
+                "Entity {} registered as {} was added as {} in {} biomes. Use the registered category to avoid mob cap issues. Affected biomes: {}",
+                BuiltInRegistries.ENTITY_TYPE.getKey(entry.type()), entry.type().getCategory(), entry.addedAs(), biomes.size(), biomes));
+
         // Apply sorted structure modifiers to each structure.
         registries.registryOrThrow(Registries.STRUCTURE).holders().forEach(structureHolder -> {
             structureHolder.value().modifiableStructureInfo().applyStructureModifiers(structureHolder, structureModifiers);
         });
 
-        if (!entitiesWithoutPlacements.isEmpty() && !FMLLoader.isProduction()) {
+        if (!entitiesWithoutPlacements.isEmpty()) {
             LOGGER.error("The following entities have not registered to the RegisterSpawnPlacementsEvent, but a spawn entry was found. This will mean that the entity doesn't have restrictions on its spawn location, please register a spawn placement for the entity, you can register with NO_RESTRICTIONS if you don't want any restrictions."
                     + entitiesWithoutPlacements.stream().map(EntityType::getKey).map(ResourceLocation::toString).collect(Collectors.joining("\n\t - ", "\n\t - ", "")));
         }

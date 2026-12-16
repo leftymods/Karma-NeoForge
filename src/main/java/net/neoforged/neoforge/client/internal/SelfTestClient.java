@@ -7,7 +7,9 @@ package net.neoforged.neoforge.client.internal;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.LoadingOverlay;
+import net.minecraft.client.gui.screens.OutOfMemoryScreen;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.gui.KarmaCrashScreen;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.util.SelfTest;
 import org.jetbrains.annotations.ApiStatus;
@@ -18,12 +20,17 @@ public final class SelfTestClient {
         var clientSelfTestDestination = System.getenv("NEOFORGE_CLIENT_SELFTEST");
         if (clientSelfTestDestination != null) {
             NeoForge.EVENT_BUS.addListener((ClientTickEvent.Pre e) -> {
-                if (Minecraft.getInstance().getOverlay() instanceof LoadingOverlay) {
+                Minecraft client = Minecraft.getInstance();
+                if (client.getOverlay() instanceof LoadingOverlay) {
                     return;
                 }
-                if (Minecraft.getInstance().isRunning()) {
+                if (client.isRunning()) {
+                    if (client.screen instanceof KarmaCrashScreen || client.screen instanceof OutOfMemoryScreen) {
+                        client.stop();
+                        return;
+                    }
                     SelfTest.writeSelfTestReport(clientSelfTestDestination);
-                    Minecraft.getInstance().stop();
+                    client.stop();
                 }
             });
         }
