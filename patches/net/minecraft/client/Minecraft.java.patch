@@ -107,6 +107,82 @@
              this.clearResourcePacksOnError(p_91240_, null, p_299846_);
          } else {
              Util.throwAsRuntime(p_91240_);
+@@ -787,7 +_,12 @@
+             boolean flag = false;
+ 
+             while (this.running) {
+-                this.handleDelayedCrash();
++                if (this.delayedCrash != null) {
++                    CrashReport delayedReport = this.delayedCrash.get();
++                    this.delayedCrash = null;
++                    this.recoverFromCrash(delayedReport);
++                    continue;
++                }
+ 
+                 try {
+                     SingleTickProfiler singletickprofiler = SingleTickProfiler.createTickProfiler("Renderer");
+@@ -809,6 +_,18 @@
+                     System.gc();
+                     LOGGER.error(LogUtils.FATAL_MARKER, "Out of memory", (Throwable)outofmemoryerror);
+                     flag = true;
++                } catch (ReportedException reportedexception) {
++                    if (this.screen instanceof net.neoforged.neoforge.client.gui.KarmaCrashScreen) {
++                        throw reportedexception;
++                    }
++                    LOGGER.error(LogUtils.FATAL_MARKER, "Reported exception caught by Karma crash recovery!", (Throwable)reportedexception);
++                    this.recoverFromCrash(reportedexception.getReport());
++                } catch (Throwable throwable) {
++                    if (this.screen instanceof net.neoforged.neoforge.client.gui.KarmaCrashScreen) {
++                        throw throwable;
++                    }
++                    LOGGER.error(LogUtils.FATAL_MARKER, "Unreported exception caught by Karma crash recovery!", throwable);
++                    this.recoverFromCrash(new CrashReport("Unexpected error", throwable));
+                 }
+             }
+         } catch (ReportedException reportedexception) {
+@@ -849,6 +_,42 @@
+         this.delayedCrash = () -> p_231440_;
+     }
+ 
++    private void recoverFromCrash(CrashReport rawReport) {
++        CrashReport report = this.fillReport(rawReport);
++        Path savedPath = null;
++        try {
++            Path crashDir = this.gameDirectory.toPath().resolve("crash-reports");
++            Path target = crashDir.resolve("crash-" + Util.getFilenameFormattedDateTime() + "-client.txt");
++            if (report.getSaveFile() != null) {
++                savedPath = report.getSaveFile();
++            } else if (report.saveToFile(target, ReportType.CRASH)) {
++                savedPath = target;
++            }
++        } catch (Throwable ignored) {
++        }
++        try {
++            this.emergencySave();
++        } catch (Throwable t) {
++            LOGGER.error("Failed during emergencySave in crash recovery", t);
++        }
++        try {
++            this.overlay = null;
++            this.pendingReload = null;
++            this.delayedCrash = null;
++            if (this.mouseHandler != null) {
++                this.mouseHandler.releaseMouse();
++            }
++            if (this.mainRenderTarget != null) {
++                this.mainRenderTarget.bindWrite(true);
++            }
++            RenderSystem.disableDepthTest();
++            RenderSystem.enableBlend();
++        } catch (Throwable ignored) {
++        }
++        System.gc();
++        this.setScreen(new net.neoforged.neoforge.client.gui.KarmaCrashScreen(report, savedPath));
++    }
++
+     private void handleDelayedCrash() {
+         if (this.delayedCrash != null) {
+             crash(this, this.gameDirectory, this.delayedCrash.get());
 @@ -871,13 +_,13 @@
  
          if (p_91333_.getSaveFile() != null) {
