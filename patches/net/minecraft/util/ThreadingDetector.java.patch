@@ -1,6 +1,6 @@
 --- a/net/minecraft/util/ThreadingDetector.java
 +++ b/net/minecraft/util/ThreadingDetector.java
-@@ -17,56 +_,29 @@
+@@ -17,56 +_,37 @@
  public class ThreadingDetector {
      private static final Logger LOGGER = LogUtils.getLogger();
      private final String name;
@@ -10,7 +10,15 @@
 -    private volatile Thread threadThatFailedToAcquire;
 -    @Nullable
 -    private volatile ReportedException fullException;
-+    private final java.util.concurrent.atomic.AtomicReference<Thread> owner = new java.util.concurrent.atomic.AtomicReference<>();
++    private static final java.lang.invoke.VarHandle OWNER;
++    static {
++        try {
++            OWNER = java.lang.invoke.MethodHandles.lookup().findVarHandle(ThreadingDetector.class, "owner", Thread.class);
++        } catch (ReflectiveOperationException error) {
++            throw new ExceptionInInitializerError(error);
++        }
++    }
++    private volatile Thread owner;
 +    // Only the owner can access the depth, up to and including its final release.
 +    private int depth;
  
@@ -41,7 +49,7 @@
 -                this.stackTraceLock.unlock();
 -            }
 +        Thread current = Thread.currentThread();
-+        Thread existing = this.owner.compareAndExchange(null, current);
++        Thread existing = (Thread)OWNER.compareAndExchange(this, null, current);
 +        if (existing != null && existing != current) {
 +            throw makeThreadingException(this.name, existing);
          }
@@ -62,11 +70,11 @@
 -            this.lock.release();
 -        } finally {
 -            this.stackTraceLock.unlock();
-+        if (this.owner.get() != Thread.currentThread()) {
++        if (this.owner != Thread.currentThread()) {
 +            throw new IllegalStateException("Cannot release " + this.name + " without owning it");
 +        }
 +        if (--this.depth == 0) {
-+            this.owner.lazySet(null);
++            OWNER.setRelease(this, (Thread)null);
          }
      }
  

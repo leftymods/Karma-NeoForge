@@ -144,6 +144,11 @@ neoDev {
         }
     client {
             client()
+            // Let G1 size the young generation to meet its pause target during chunk streaming.
+            jvmArguments.addAll("-Xmx6400m", "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled",
+                    "-XX:+UseStringDeduplication", "-XX:MaxGCPauseMillis=35")
+            systemProperty("max.bg.threads", "8")
+            systemProperty("karma.chunkDecodeThreads", "3")
     }
 
     server {

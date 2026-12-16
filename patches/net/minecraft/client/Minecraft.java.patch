@@ -36,6 +36,16 @@
          this.resourcePackRepository.reload();
          this.options.loadSelectedResourcePacks(this.resourcePackRepository);
          this.languageManager = new LanguageManager(this.options.languageCode, p_344151_ -> {
+@@ -533,7 +_,8 @@
+         try {
+             int i = Runtime.getRuntime().availableProcessors();
+             Tesselator.init();
+-            this.renderBuffers = new RenderBuffers(i);
++            // Each vanilla worker pack reserves about 9.5 MiB of native buffers before any geometry is built.
++            this.renderBuffers = new RenderBuffers(Math.clamp(i / 2, 1, 8));
+         } catch (OutOfMemoryError outofmemoryerror) {
+             TinyFileDialogs.tinyfd_messageBox(
+                 "Minecraft",
 @@ -554,6 +_,7 @@
          );
          this.resourceManager.registerReloadListener(this.entityRenderDispatcher);
@@ -250,10 +260,11 @@
              this.setLastInputType(InputType.NONE);
          }
  
-@@ -1025,6 +_,19 @@
+@@ -1024,6 +_,19 @@
+                     this.player.respawn();
                  }
              }
- 
++
 +        net.neoforged.neoforge.client.ClientHooks.clearGuiLayers(this);
 +        Screen old = this.screen;
 +        if (p_91153_ != null) {
@@ -266,20 +277,22 @@
 +            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(new net.neoforged.neoforge.client.event.ScreenEvent.Closing(old));
 +            old.removed();
 +        }
-+
+ 
              this.screen = p_91153_;
              if (this.screen != null) {
-                 this.screen.added();
-@@ -1132,7 +_,17 @@
+@@ -1132,7 +_,20 @@
          int i = this.timer.advanceTime(Util.getMillis(), p_91384_);
          if (p_91384_) {
              this.profiler.push("scheduledExecutables");
 -            this.runAllTasks();
 +            if (this.level != null && this.screen == null && this.overlay == null) {
-+                long taskDeadline = Util.getNanos() + 4_500_000L;
++                // Spend at most a quarter of the target frame on queued work. Always run at least one task.
++                int targetFps = Math.clamp(this.getFramerateLimit(), 60, 144);
++                long taskBudget = 250_000_000L / targetFps;
++                long taskStart = Util.getNanos();
 +                // Check after each task: one chunk packet can consume the entire budget.
 +                while (this.pollTask()) {
-+                    if (Util.getNanos() >= taskDeadline) {
++                    if (Util.getNanos() - taskStart >= taskBudget) {
 +                        break;
 +                    }
 +                }
@@ -370,9 +383,11 @@
                          }
  
                          this.player.resetAttackStrengthTicker();
+-                }
+-
 +                        net.neoforged.neoforge.common.CommonHooks.onEmptyLeftClick(this.player);
-                 }
- 
++                }
++
 +                if (inputEvent.shouldSwingHand())
                  this.player.swing(InteractionHand.MAIN_HAND);
                  return flag;
@@ -407,16 +422,16 @@
                                          this.player.swing(interactionhand);
                                          if (!itemstack.isEmpty() && (itemstack.getCount() != i || this.gameMode.hasInfiniteItems())) {
                                              this.gameRenderer.itemInHandRenderer.itemUsed(interactionhand);
-@@ -1713,6 +_,9 @@
+@@ -1712,6 +_,9 @@
+                                 }
                          }
                      }
- 
++
 +                    if (itemstack.isEmpty() && (this.hitResult == null || this.hitResult.getType() == HitResult.Type.MISS))
 +                        net.neoforged.neoforge.common.CommonHooks.onEmptyClick(this.player, interactionhand);
-+
+ 
                      if (!itemstack.isEmpty()) {
                          InteractionResult interactionresult2 = this.gameMode.useItem(this.player, interactionhand);
-                         if (interactionresult2.consumesAction()) {
 @@ -1735,6 +_,8 @@
  
      public void tick() {
@@ -556,14 +571,14 @@
                  if (itemstack == null) {
                      return;
                  }
-@@ -2794,6 +_,10 @@
- 
-     public void updateMaxMipLevel(int p_91313_) {
+@@ -2796,6 +_,10 @@
          this.modelManager.updateMaxMipLevel(p_91313_);
-+    }
-+
-+    public ItemColors getItemColors() {
-+        return this.itemColors;
      }
  
++    public ItemColors getItemColors() {
++        return this.itemColors;
++    }
++
      public EntityModelSet getEntityModels() {
+         return this.entityModels;
+     }

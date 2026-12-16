@@ -13,6 +13,87 @@
      private final IdMap<T> registry;
      private volatile PalettedContainer.Data<T> data;
      private final PalettedContainer.Strategy strategy;
+@@ -104,7 +_,12 @@
+     public int onResize(int p_63142_, T p_63143_) {
+         PalettedContainer.Data<T> data = this.data;
+         PalettedContainer.Data<T> data1 = this.createOrReuseData(data, p_63142_);
+-        data1.copyFrom(data.palette, data.storage);
++        // A fresh local palette assigns the first value index zero. Storage already contains zeros.
++        if (data.storage.getBits() == 0 && data1 != data && data1.palette instanceof LinearPalette<?>) {
++            data1.palette.idFor(data.palette.valueFor(0));
++        } else {
++            data1.copyFrom(data.palette, data.storage);
++        }
+         this.data = data1;
+         return data1.palette.idFor(p_63143_);
+     }
+@@ -159,9 +_,14 @@
+ 
+     @Override
+     public void getAll(Consumer<T> p_196880_) {
+-        Palette<T> palette = this.data.palette();
++        PalettedContainer.Data<T> snapshot = this.data;
++        Palette<T> palette = snapshot.palette();
++        if (snapshot.storage.getBits() == 0) {
++            p_196880_.accept(palette.valueFor(0));
++            return;
++        }
+         IntSet intset = new IntArraySet();
+-        this.data.storage.getAll(intset::add);
++        snapshot.storage.getAll(intset::add);
+         intset.forEach(p_238274_ -> p_196880_.accept(palette.valueFor(p_238274_)));
+     }
+ 
+@@ -199,7 +_,7 @@
+         PalettedContainer.Configuration<T> configuration = p_188069_.getConfiguration(p_188068_, j);
+         BitStorage bitstorage;
+         if (j == 0) {
+-            bitstorage = new ZeroBitStorage(i);
++            bitstorage = ZeroBitStorage.of(i);
+         } else {
+             Optional<LongStream> optional = p_238258_.storage();
+             if (optional.isEmpty()) {
+@@ -227,15 +_,29 @@
+         return DataResult.success(new PalettedContainer<>(p_188068_, p_188069_, configuration, bitstorage, list));
+     }
+ 
++    // Reuse only the unpacked indices. The returned stream owns a separate packed long[].
++    private static final ThreadLocal<int[]> PACK_INDICES = new ThreadLocal<>();
++
+     @Override
+     public PalettedContainerRO.PackedData<T> pack(IdMap<T> p_188065_, PalettedContainer.Strategy p_188066_) {
+         this.acquire();
+ 
+-        PalettedContainerRO.PackedData palettedcontainerro$packeddata;
++        PalettedContainerRO.PackedData<T> palettedcontainerro$packeddata;
++        int[] scratch = null;
+         try {
+-            HashMapPalette<T> hashmappalette = new HashMapPalette<>(p_188065_, this.data.storage.getBits(), this.dummyPaletteResize);
+             int i = p_188066_.size();
+-            int[] aint = new int[i];
++            if (this.data.storage.getBits() == 0 && p_188066_.calculateBitsForSerialization(p_188065_, 1) == 0) {
++                return new PalettedContainerRO.PackedData<>(List.of(this.data.palette.valueFor(0)), Optional.empty());
++            }
++            // A section cannot contain more distinct entries than cells, even with a huge mod registry.
++            int paletteBits = Math.min(this.data.storage.getBits(), Mth.ceillog2(i));
++            HashMapPalette<T> hashmappalette = new HashMapPalette<>(p_188065_, paletteBits, this.dummyPaletteResize);
++            if (i == 4096) {
++                scratch = PACK_INDICES.get();
++                if (scratch == null) scratch = new int[i];
++                else PACK_INDICES.set(null); // A reentrant pack must not overwrite its caller's indices.
++            }
++            int[] aint = scratch != null ? scratch : new int[i];
+             this.data.storage.unpack(aint);
+             swapPalette(aint, p_198178_ -> hashmappalette.idFor(this.data.palette.valueFor(p_198178_)));
+             int j = p_188066_.calculateBitsForSerialization(p_188065_, hashmappalette.getSize());
+@@ -250,6 +_,7 @@
+             palettedcontainerro$packeddata = new PalettedContainerRO.PackedData<>(hashmappalette.getEntries(), optional);
+         } finally {
+             this.release();
++            if (scratch != null) PACK_INDICES.set(scratch);
+         }
+ 
+         return palettedcontainerro$packeddata;
 @@ -303,7 +_,7 @@
  
      static record Configuration<T>(Palette.Factory factory, int bits) {
@@ -22,3 +103,32 @@
              Palette<T> palette = this.factory.create(this.bits, p_188092_, p_188093_, List.of());
              return new PalettedContainer.Data<>(this, bitstorage, palette);
          }
+@@ -342,11 +_,18 @@
+         public static final Palette.Factory LINEAR_PALETTE_FACTORY = LinearPalette::create;
+         public static final Palette.Factory HASHMAP_PALETTE_FACTORY = HashMapPalette::create;
+         static final Palette.Factory GLOBAL_PALETTE_FACTORY = GlobalPalette::create;
++        // Configuration holds only the immutable factory and bit width, never a registry or palette.
++        private static final PalettedContainer.Configuration<?> SINGLE_CONFIG = new PalettedContainer.Configuration<>(SINGLE_VALUE_PALETTE_FACTORY, 0);
++        @SuppressWarnings("unchecked")
++        static <A> PalettedContainer.Configuration<A> singleConfig() {
++            return (PalettedContainer.Configuration<A>)SINGLE_CONFIG;
++        }
++
+         public static final PalettedContainer.Strategy SECTION_STATES = new PalettedContainer.Strategy(4) {
+             @Override
+             public <A> PalettedContainer.Configuration<A> getConfiguration(IdMap<A> p_188157_, int p_188158_) {
+                 return switch (p_188158_) {
+-                    case 0 -> new PalettedContainer.Configuration(SINGLE_VALUE_PALETTE_FACTORY, p_188158_);
++                    case 0 -> singleConfig();
+                     case 1, 2, 3, 4 -> new PalettedContainer.Configuration(LINEAR_PALETTE_FACTORY, 4);
+                     case 5, 6, 7, 8 -> new PalettedContainer.Configuration(HASHMAP_PALETTE_FACTORY, p_188158_);
+                     default -> new PalettedContainer.Configuration(PalettedContainer.Strategy.GLOBAL_PALETTE_FACTORY, Mth.ceillog2(p_188157_.size()));
+@@ -357,7 +_,7 @@
+             @Override
+             public <A> PalettedContainer.Configuration<A> getConfiguration(IdMap<A> p_188162_, int p_188163_) {
+                 return switch (p_188163_) {
+-                    case 0 -> new PalettedContainer.Configuration(SINGLE_VALUE_PALETTE_FACTORY, p_188163_);
++                    case 0 -> singleConfig();
+                     case 1, 2, 3 -> new PalettedContainer.Configuration(LINEAR_PALETTE_FACTORY, p_188163_);
+                     default -> new PalettedContainer.Configuration(PalettedContainer.Strategy.GLOBAL_PALETTE_FACTORY, Mth.ceillog2(p_188162_.size()));
+                 };

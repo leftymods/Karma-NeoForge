@@ -1,5 +1,14 @@
 --- a/net/minecraft/world/level/chunk/LevelChunk.java
 +++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -100,7 +_,7 @@
+     ) {
+         super(p_196855_, p_196856_, p_196854_, p_196854_.registryAccess().registryOrThrow(Registries.BIOME), p_196859_, p_196860_, p_196862_);
+         this.level = p_196854_;
+-        this.gameEventListenerRegistrySections = new Int2ObjectOpenHashMap<>();
++        this.gameEventListenerRegistrySections = new Int2ObjectOpenHashMap<>(1);
+ 
+         for (Heightmap.Types heightmap$types : Heightmap.Types.values()) {
+             if (ChunkStatus.FULL.heightmapsAfter().contains(heightmap$types)) {
 @@ -139,6 +_,7 @@
          this.setAllStarts(p_196851_.getAllStarts());
          this.setAllReferences(p_196851_.getAllReferences());
@@ -86,6 +95,19 @@
              }
          });
      }
+@@ -524,8 +_,10 @@
+ 
+         for (int i = 0; i < this.postProcessing.length; i++) {
+             if (this.postProcessing[i] != null) {
+-                for (Short oshort : this.postProcessing[i]) {
+-                    BlockPos blockpos = ProtoChunk.unpackOffsetCoordinates(oshort, this.getSectionYFromSectionIndex(i), chunkpos);
++                int sectionY = this.getSectionYFromSectionIndex(i);
++                var offsets = this.postProcessing[i].iterator();
++                while (offsets.hasNext()) {
++                    BlockPos blockpos = ProtoChunk.unpackOffsetCoordinates(offsets.nextShort(), sectionY, chunkpos);
+                     BlockState blockstate = this.getBlockState(blockpos);
+                     FluidState fluidstate = blockstate.getFluidState();
+                     if (!fluidstate.isEmpty()) {
 @@ -539,6 +_,7 @@
                  }
  

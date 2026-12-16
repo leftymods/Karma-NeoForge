@@ -34,3 +34,33 @@
      protected abstract boolean canConvertToSource(Level p_256009_);
  
      protected void spreadTo(LevelAccessor p_76005_, BlockPos p_76006_, BlockState p_76007_, Direction p_76008_, FluidState p_76009_) {
+@@ -350,6 +_,7 @@
+ 
+     protected Map<Direction, FluidState> getSpread(Level p_256191_, BlockPos p_76081_, BlockState p_76082_) {
+         int i = 1000;
++        boolean vanillaFluid = this == Fluids.WATER || this == Fluids.FLOWING_WATER || this == Fluids.LAVA || this == Fluids.FLOWING_LAVA;
+         Map<Direction, FluidState> map = Maps.newEnumMap(Direction.class);
+         Short2ObjectMap<Pair<BlockState, FluidState>> short2objectmap = new Short2ObjectOpenHashMap<>();
+         Short2BooleanMap short2booleanmap = new Short2BooleanOpenHashMap();
+@@ -363,6 +_,11 @@
+             });
+             BlockState blockstate = pair.getFirst();
+             FluidState fluidstate = pair.getSecond();
++            // canPassThrough always rejects a matching source. Avoid probing its neighbours
++            // for vanilla fluids, but keep custom getNewLiquid implementations on their original path.
++            if (vanillaFluid && this.isSourceBlockOfThisType(fluidstate)) {
++                continue;
++            }
+             FluidState fluidstate1 = this.getNewLiquid(p_256191_, blockpos, blockstate);
+             if (this.canPassThrough(p_256191_, fluidstate1.getType(), p_76081_, p_76082_, direction, blockpos, blockstate, fluidstate)) {
+                 BlockPos blockpos1 = blockpos.below();
+@@ -373,6 +_,9 @@
+                 int j;
+                 if (flag) {
+                     j = 0;
++                } else if (i == 0 && vanillaFluid) {
++                    // A recursive slope starts at distance one. Still check every direct drop for ties.
++                    continue;
+                 } else {
+                     j = this.getSlopeDistance(p_256191_, blockpos, 1, direction.getOpposite(), blockstate, p_76081_, short2objectmap, short2booleanmap);
+                 }

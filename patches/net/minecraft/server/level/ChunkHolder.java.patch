@@ -1,0 +1,28 @@
+--- a/net/minecraft/server/level/ChunkHolder.java
++++ b/net/minecraft/server/level/ChunkHolder.java
+@@ -83,6 +_,17 @@
+         return this.fullChunkFuture;
+     }
+ 
++    // Server thread only. Reuse the immutable pair until this holder stops ticking.
++    @Nullable
++    private ServerChunkCache.ChunkAndHolder tickingPair;
++
++    ServerChunkCache.ChunkAndHolder tickingPair(LevelChunk chunk) {
++        if (this.tickingPair == null || this.tickingPair.chunk() != chunk) {
++            this.tickingPair = new ServerChunkCache.ChunkAndHolder(chunk, this);
++        }
++        return this.tickingPair;
++    }
++
+     @Nullable
+     public LevelChunk getTickingChunk() {
+         return this.getTickingChunkFuture().getNow(UNLOADED_LEVEL_CHUNK).orElse(null);
+@@ -285,6 +_,7 @@
+         if (flag2 && !flag3) {
+             this.tickingChunkFuture.complete(UNLOADED_LEVEL_CHUNK);
+             this.tickingChunkFuture = UNLOADED_LEVEL_CHUNK_FUTURE;
++            this.tickingPair = null;
+         }
+ 
+         boolean flag4 = fullchunkstatus.isOrAfter(FullChunkStatus.ENTITY_TICKING);
