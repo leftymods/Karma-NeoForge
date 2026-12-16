@@ -1,5 +1,14 @@
 --- a/net/minecraft/client/resources/model/ModelBakery.java
 +++ b/net/minecraft/client/resources/model/ModelBakery.java
+@@ -77,7 +_,7 @@
+         BlockModel.fromString("{\"gui_light\": \"side\"}"), p_119297_ -> p_119297_.name = "block entity marker"
+     );
+     static final ItemModelGenerator ITEM_MODEL_GENERATOR = new ItemModelGenerator();
+-    private final Map<ResourceLocation, BlockModel> modelResources;
++    private Map<ResourceLocation, BlockModel> modelResources;
+     private final Set<ResourceLocation> loadingStack = new HashSet<>();
+     private final Map<ResourceLocation, UnbakedModel> unbakedCache = new HashMap<>();
+     final Map<ModelBakery.BakedCacheKey, BakedModel> bakedCache = new HashMap<>();
 @@ -117,6 +_,12 @@
          p_252014_.popPush("special");
          this.loadSpecialItemModelAndDependencies(ItemRenderer.TRIDENT_IN_HAND_MODEL);
@@ -12,6 +21,21 @@
 +        }
          this.topLevelModels.values().forEach(p_247954_ -> p_247954_.resolveParents(this::getModel));
          p_252014_.pop();
+     }
+@@ -228,6 +_,14 @@
+         return this.modelGroups;
+     }
+ 
++    public void releaseTemporaryCaches() {
++        this.loadingStack.clear();
++        this.unbakedCache.clear();
++        this.bakedCache.clear();
++        this.topLevelModels.clear();
++        this.modelResources = Map.of();
++    }
++
+     @OnlyIn(Dist.CLIENT)
+     static record BakedCacheKey(ResourceLocation id, Transformation transformation, boolean isUvLocked) {
      }
 @@ -246,14 +_,30 @@
          }

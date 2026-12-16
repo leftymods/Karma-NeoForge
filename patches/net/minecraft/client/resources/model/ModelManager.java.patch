@@ -30,6 +30,103 @@
          CompletableFuture<Map<ResourceLocation, BlockModel>> completablefuture = loadBlockModels(p_251134_, p_250550_);
          CompletableFuture<Map<ResourceLocation, List<BlockStateModelLoader.LoadedJson>>> completablefuture1 = loadBlockStates(p_251134_, p_250550_);
          CompletableFuture<ModelBakery> completablefuture2 = completablefuture.thenCombineAsync(
+@@ -128,69 +_,41 @@
+     }
+ 
+     private static CompletableFuture<Map<ResourceLocation, BlockModel>> loadBlockModels(ResourceManager p_251361_, Executor p_252189_) {
+-        return CompletableFuture.<Map<ResourceLocation, Resource>>supplyAsync(() -> ModelBakery.MODEL_LISTER.listMatchingResources(p_251361_), p_252189_)
+-            .thenCompose(
+-                p_250597_ -> {
+-                    List<CompletableFuture<Pair<ResourceLocation, BlockModel>>> list = new ArrayList<>(p_250597_.size());
+-
+-                    for (Entry<ResourceLocation, Resource> entry : p_250597_.entrySet()) {
+-                        list.add(CompletableFuture.supplyAsync(() -> {
+-                            try {
+-                                Pair pair;
+-                                try (Reader reader = entry.getValue().openAsReader()) {
+-                                    pair = Pair.of(entry.getKey(), BlockModel.fromStream(reader));
+-                                }
+-
+-                                return pair;
+-                            } catch (Exception exception) {
+-                                LOGGER.error("Failed to load model {}", entry.getKey(), exception);
+-                                return null;
+-                            }
+-                        }, p_252189_));
+-                    }
+-
+-                    return Util.sequence(list)
+-                        .thenApply(
+-                            p_250813_ -> p_250813_.stream().filter(Objects::nonNull).collect(Collectors.toUnmodifiableMap(Pair::getFirst, Pair::getSecond))
+-                        );
++        return CompletableFuture.supplyAsync(() -> {
++            Map<ResourceLocation, Resource> resources = ModelBakery.MODEL_LISTER.listMatchingResources(p_251361_);
++            Map<ResourceLocation, BlockModel> result = new java.util.concurrent.ConcurrentHashMap<>(resources.size());
++            resources.entrySet().parallelStream().forEach(entry -> {
++                try (Reader reader = entry.getValue().openAsReader()) {
++                    result.put(entry.getKey(), BlockModel.fromStream(reader));
++                } catch (Exception exception) {
++                    LOGGER.error("Failed to load model {}", entry.getKey(), exception);
+                 }
+-            );
++            });
++            return Map.copyOf(result);
++        }, p_252189_);
+     }
+ 
+     private static CompletableFuture<Map<ResourceLocation, List<BlockStateModelLoader.LoadedJson>>> loadBlockStates(
+         ResourceManager p_252084_, Executor p_249943_
+     ) {
+-        return CompletableFuture.<Map<ResourceLocation, List<Resource>>>supplyAsync(
+-                () -> BlockStateModelLoader.BLOCKSTATE_LISTER.listMatchingResourceStacks(p_252084_), p_249943_
+-            )
+-            .thenCompose(
+-                p_250744_ -> {
+-                    List<CompletableFuture<Pair<ResourceLocation, List<BlockStateModelLoader.LoadedJson>>>> list = new ArrayList<>(p_250744_.size());
+-
+-                    for (Entry<ResourceLocation, List<Resource>> entry : p_250744_.entrySet()) {
+-                        list.add(CompletableFuture.supplyAsync(() -> {
+-                            List<Resource> list1 = entry.getValue();
+-                            List<BlockStateModelLoader.LoadedJson> list2 = new ArrayList<>(list1.size());
+-
+-                            for (Resource resource : list1) {
+-                                try (Reader reader = resource.openAsReader()) {
+-                                    JsonObject jsonobject = GsonHelper.parse(reader);
+-                                    list2.add(new BlockStateModelLoader.LoadedJson(resource.sourcePackId(), jsonobject));
+-                                } catch (Exception exception) {
+-                                    LOGGER.error("Failed to load blockstate {} from pack {}", entry.getKey(), resource.sourcePackId(), exception);
+-                                }
+-                            }
+-
+-                            return Pair.of(entry.getKey(), list2);
+-                        }, p_249943_));
++        return CompletableFuture.supplyAsync(() -> {
++            Map<ResourceLocation, List<Resource>> resources = BlockStateModelLoader.BLOCKSTATE_LISTER.listMatchingResourceStacks(p_252084_);
++            Map<ResourceLocation, List<BlockStateModelLoader.LoadedJson>> result = new java.util.concurrent.ConcurrentHashMap<>(resources.size());
++            resources.entrySet().parallelStream().forEach(entry -> {
++                List<Resource> list1 = entry.getValue();
++                List<BlockStateModelLoader.LoadedJson> list2 = new ArrayList<>(list1.size());
++                for (Resource resource : list1) {
++                    try (Reader reader = resource.openAsReader()) {
++                        JsonObject jsonobject = GsonHelper.parse(reader);
++                        list2.add(new BlockStateModelLoader.LoadedJson(resource.sourcePackId(), jsonobject));
++                    } catch (Exception exception) {
++                        LOGGER.error("Failed to load blockstate {} from pack {}", entry.getKey(), resource.sourcePackId(), exception);
+                     }
+-
+-                    return Util.sequence(list)
+-                        .thenApply(
+-                            p_248966_ -> p_248966_.stream().filter(Objects::nonNull).collect(Collectors.toUnmodifiableMap(Pair::getFirst, Pair::getSecond))
+-                        );
+                 }
+-            );
++                result.put(entry.getKey(), list2);
++            });
++            return Map.copyOf(result);
++        }, p_249943_);
+     }
+ 
+     private ModelManager.ReloadState loadModels(ProfilerFiller p_252136_, Map<ResourceLocation, AtlasSet.StitchResult> p_250646_, ModelBakery p_248945_) {
 @@ -218,6 +_,8 @@
                              .collect(Collectors.joining("\n"))
                      )
@@ -39,12 +136,13 @@
          p_252136_.popPush("dispatch");
          Map<ModelResourceLocation, BakedModel> map = p_248945_.getBakedTopLevelModels();
          BakedModel bakedmodel = map.get(ModelBakery.MISSING_MODEL_VARIANT);
-@@ -247,6 +_,8 @@
+@@ -247,6 +_,9 @@
          this.bakedRegistry = modelbakery.getBakedTopLevelModels();
          this.modelGroups = modelbakery.getModelGroups();
          this.missingModel = p_248996_.missingModel;
 +        this.modelBakery = modelbakery;
 +        net.neoforged.neoforge.client.ClientHooks.onModelBake(this, this.bakedRegistry, modelbakery);
++        modelbakery.releaseTemporaryCaches();
          p_251960_.popPush("cache");
          this.blockModelShaper.replaceCache(p_248996_.modelCache);
          p_251960_.pop();
