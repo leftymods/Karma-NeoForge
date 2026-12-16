@@ -1,0 +1,59 @@
+--- a/net/minecraft/client/sounds/SoundManager.java
++++ b/net/minecraft/client/sounds/SoundManager.java
+@@ -75,32 +_,35 @@
+         soundmanager$preparations.listResources(p_120356_);
+         p_120357_.pop();
+ 
+-        for (String s : p_120356_.getNamespaces()) {
+-            p_120357_.push(s);
+-
+-            try {
+-                for (Resource resource : p_120356_.getResourceStack(ResourceLocation.fromNamespaceAndPath(s, "sounds.json"))) {
+-                    p_120357_.push(resource.sourcePackId());
+-
+-                    try (Reader reader = resource.openAsReader()) {
+-                        p_120357_.push("parse");
+-                        Map<String, SoundEventRegistration> map = GsonHelper.fromJson(GSON, reader, SOUND_EVENT_REGISTRATION_TYPE);
+-                        p_120357_.popPush("register");
+-
+-                        for (Entry<String, SoundEventRegistration> entry : map.entrySet()) {
+-                            soundmanager$preparations.handleRegistration(ResourceLocation.fromNamespaceAndPath(s, entry.getKey()), entry.getValue());
++        java.util.List<String> namespaces = new java.util.ArrayList<>(p_120356_.getNamespaces());
++        java.util.List<java.util.AbstractMap.SimpleImmutableEntry<String, java.util.List<Map<String, SoundEventRegistration>>>> parsedByNs =
++            namespaces.parallelStream().map(ns -> {
++                java.util.List<Map<String, SoundEventRegistration>> maps = new java.util.ArrayList<>();
++                try {
++                    for (Resource resource : p_120356_.getResourceStack(ResourceLocation.fromNamespaceAndPath(ns, "sounds.json"))) {
++                        try (Reader reader = resource.openAsReader()) {
++                            Map<String, SoundEventRegistration> map = GsonHelper.fromJson(GSON, reader, SOUND_EVENT_REGISTRATION_TYPE);
++                            if (map != null && !map.isEmpty()) {
++                                maps.add(map);
++                            }
++                        } catch (RuntimeException runtimeexception) {
++                            LOGGER.warn("Invalid {} in resourcepack: '{}'", "sounds.json", resource.sourcePackId(), runtimeexception);
+                         }
+-
+-                        p_120357_.pop();
+-                    } catch (RuntimeException runtimeexception) {
+-                        LOGGER.warn("Invalid {} in resourcepack: '{}'", "sounds.json", resource.sourcePackId(), runtimeexception);
+                     }
++                } catch (IOException ioexception) {
++                }
++                return maps.isEmpty() ? null : new java.util.AbstractMap.SimpleImmutableEntry<>(ns, maps);
++            }).filter(java.util.Objects::nonNull).toList();
+ 
+-                    p_120357_.pop();
++        for (int idx = 0, size = parsedByNs.size(); idx < size; idx++) {
++            var nsEntry = parsedByNs.get(idx);
++            String s = nsEntry.getKey();
++            p_120357_.push(s);
++            for (Map<String, SoundEventRegistration> map : nsEntry.getValue()) {
++                for (Entry<String, SoundEventRegistration> entry : map.entrySet()) {
++                    soundmanager$preparations.handleRegistration(ResourceLocation.fromNamespaceAndPath(s, entry.getKey()), entry.getValue());
+                 }
+-            } catch (IOException ioexception) {
+             }
+-
+             p_120357_.pop();
+         }
+ 

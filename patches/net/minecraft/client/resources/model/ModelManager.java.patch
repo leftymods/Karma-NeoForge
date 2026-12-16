@@ -127,7 +127,7 @@
      }
  
      private ModelManager.ReloadState loadModels(ProfilerFiller p_252136_, Map<ResourceLocation, AtlasSet.StitchResult> p_250646_, ModelBakery p_248945_) {
-@@ -218,6 +_,8 @@
+@@ -218,10 +_,12 @@
                              .collect(Collectors.joining("\n"))
                      )
              );
@@ -136,6 +136,11 @@
          p_252136_.popPush("dispatch");
          Map<ModelResourceLocation, BakedModel> map = p_248945_.getBakedTopLevelModels();
          BakedModel bakedmodel = map.get(ModelBakery.MISSING_MODEL_VARIANT);
+-        Map<BlockState, BakedModel> map1 = new IdentityHashMap<>();
++        Map<BlockState, BakedModel> map1 = new IdentityHashMap<>(Math.max(4096, BuiltInRegistries.BLOCK.size() * 8));
+ 
+         for (Block block : BuiltInRegistries.BLOCK) {
+             block.getStateDefinition().getPossibleStates().forEach(p_250633_ -> {
 @@ -247,6 +_,9 @@
          this.bakedRegistry = modelbakery.getBakedTopLevelModels();
          this.modelGroups = modelbakery.getModelGroups();

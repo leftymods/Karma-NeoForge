@@ -1,0 +1,48 @@
+--- a/net/minecraft/util/ZeroBitStorage.java
++++ b/net/minecraft/util/ZeroBitStorage.java
+@@ -6,28 +_,40 @@
+ 
+ public class ZeroBitStorage implements BitStorage {
+     public static final long[] RAW = new long[0];
++    public static final ZeroBitStorage SHARED_4096 = new ZeroBitStorage(4096);
++    public static final ZeroBitStorage SHARED_64 = new ZeroBitStorage(64);
+     private final int size;
+ 
+     public ZeroBitStorage(int p_184791_) {
+         this.size = p_184791_;
+     }
+ 
++    public static ZeroBitStorage of(int size) {
++        if (size == 4096) return SHARED_4096;
++        if (size == 64) return SHARED_64;
++        return new ZeroBitStorage(size);
++    }
++
+     @Override
+     public int getAndSet(int p_184796_, int p_184797_) {
+-        Validate.inclusiveBetween(0L, (long)(this.size - 1), (long)p_184796_);
+-        Validate.inclusiveBetween(0L, 0L, (long)p_184797_);
++        if (p_184796_ < 0 || p_184796_ >= this.size || p_184797_ != 0) {
++            throw new IllegalArgumentException("Index " + p_184796_ + " or value " + p_184797_ + " out of range");
++        }
+         return 0;
+     }
+ 
+     @Override
+     public void set(int p_184802_, int p_184803_) {
+-        Validate.inclusiveBetween(0L, (long)(this.size - 1), (long)p_184802_);
+-        Validate.inclusiveBetween(0L, 0L, (long)p_184803_);
++        if (p_184802_ < 0 || p_184802_ >= this.size || p_184803_ != 0) {
++            throw new IllegalArgumentException("Index " + p_184802_ + " or value " + p_184803_ + " out of range");
++        }
+     }
+ 
+     @Override
+     public int get(int p_184794_) {
+-        Validate.inclusiveBetween(0L, (long)(this.size - 1), (long)p_184794_);
++        if (p_184794_ < 0 || p_184794_ >= this.size) {
++            throw new IllegalArgumentException("Index " + p_184794_ + " out of range");
++        }
+         return 0;
+     }
+ 

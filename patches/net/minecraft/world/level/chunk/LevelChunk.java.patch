@@ -86,6 +86,14 @@
              }
          });
      }
+@@ -539,6 +_,7 @@
+                 }
+ 
+                 this.postProcessing[i].clear();
++                this.postProcessing[i] = null;
+             }
+         }
+ 
 @@ -604,6 +_,7 @@
      }
  

@@ -1,5 +1,38 @@
 --- a/net/minecraft/client/gui/screens/LoadingOverlay.java
 +++ b/net/minecraft/client/gui/screens/LoadingOverlay.java
+@@ -39,9 +_,9 @@
+     private static final int LOGO_QUARTER = 60;
+     private static final int LOGO_HALF = 120;
+     private static final float LOGO_OVERLAP = 0.0625F;
+-    private static final float SMOOTHING = 0.95F;
+-    public static final long FADE_OUT_TIME = 1000L;
+-    public static final long FADE_IN_TIME = 500L;
++    private static final float SMOOTHING = 0.75F;
++    public static final long FADE_OUT_TIME = 200L;
++    public static final long FADE_IN_TIME = 150L;
+     private final Minecraft minecraft;
+     private final ReloadInstance reload;
+     private final Consumer<Optional<Throwable>> onFinish;
+@@ -74,8 +_,8 @@
+             this.fadeInStart = k;
+         }
+ 
+-        float f = this.fadeOutStart > -1L ? (float)(k - this.fadeOutStart) / 1000.0F : -1.0F;
+-        float f1 = this.fadeInStart > -1L ? (float)(k - this.fadeInStart) / 500.0F : -1.0F;
++        float f = this.fadeOutStart > -1L ? (float)(k - this.fadeOutStart) / 200.0F : -1.0F;
++        float f1 = this.fadeInStart > -1L ? (float)(k - this.fadeInStart) / 150.0F : -1.0F;
+         float f2;
+         if (f >= 1.0F) {
+             if (this.minecraft.screen != null) {
+@@ -123,7 +_,7 @@
+         RenderSystem.enableDepthTest();
+         int k1 = (int)((double)p_281839_.guiHeight() * 0.8325);
+         float f6 = this.reload.getActualProgress();
+-        this.currentProgress = Mth.clamp(this.currentProgress * 0.95F + f6 * 0.050000012F, 0.0F, 1.0F);
++        this.currentProgress = Mth.clamp(this.currentProgress * 0.75F + f6 * 0.25F, 0.0F, 1.0F);
+         if (f < 1.0F) {
+             this.drawProgressBar(p_281839_, i / 2 - j1, k1 - 5, i / 2 + j1, k1 + 5, 1.0F - Mth.clamp(f, 0.0F, 1.0F));
+         }
 @@ -133,6 +_,7 @@
          }
  

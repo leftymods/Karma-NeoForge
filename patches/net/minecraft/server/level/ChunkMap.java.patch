@@ -88,7 +88,7 @@
                      this.lightEngine.updateChunkStatus(chunkaccess.getPos());
                      this.lightEngine.tryScheduleUpdate();
                      this.progressListener.onStatusChange(chunkaccess.getPos(), null);
-@@ -609,6 +_,88 @@
+@@ -609,6 +_,89 @@
          p_347698_.decreaseGenerationRefCount();
      }
  
@@ -147,7 +147,8 @@
 +            || status == ChunkStatus.STRUCTURE_REFERENCES
 +            || status == ChunkStatus.SURFACE
 +            || status == ChunkStatus.CARVERS
-+            || status == ChunkStatus.FEATURES;
++            || status == ChunkStatus.FEATURES
++            || status == ChunkStatus.SPAWN;
 +    }
 +
 +    private CompletableFuture<ChunkAccess> applyStepParallel(
@@ -157,7 +158,7 @@
 +        if (!chunk.getPersistedStatus().isBefore(targetStatus) || !isParallelWorldGenStatus(targetStatus)) {
 +            return step.apply(this.worldGenContext, cache, chunk);
 +        }
-+        if (targetStatus == ChunkStatus.FEATURES) {
++        if (targetStatus == ChunkStatus.FEATURES || targetStatus == ChunkStatus.SPAWN) {
 +            int writeRadius = Math.max(1, step.blockStateWriteRadius());
 +            return CompletableFuture.supplyAsync(() -> {
 +                int[] locks = acquireRegionLocks(this.level, chunkpos, writeRadius);

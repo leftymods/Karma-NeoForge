@@ -1,10 +1,24 @@
 --- a/net/minecraft/world/level/chunk/PalettedContainer.java
 +++ b/net/minecraft/world/level/chunk/PalettedContainer.java
-@@ -27,6 +_,7 @@
+@@ -27,8 +_,11 @@
  import net.minecraft.util.ZeroBitStorage;
  
  public class PalettedContainer<T> implements PaletteResize<T>, PalettedContainerRO<T> {
 +    // TODO: forceBits-parametered setBits function. -C
      private static final int MIN_PALETTE_BITS = 0;
-     private final PaletteResize<T> dummyPaletteResize = (p_238275_, p_238276_) -> 0;
+-    private final PaletteResize<T> dummyPaletteResize = (p_238275_, p_238276_) -> 0;
++    private static final PaletteResize<?> SHARED_DUMMY_RESIZE = (p_238275_, p_238276_) -> 0;
++    @SuppressWarnings("unchecked")
++    private final PaletteResize<T> dummyPaletteResize = (PaletteResize<T>)SHARED_DUMMY_RESIZE;
      private final IdMap<T> registry;
+     private volatile PalettedContainer.Data<T> data;
+     private final PalettedContainer.Strategy strategy;
+@@ -303,7 +_,7 @@
+ 
+     static record Configuration<T>(Palette.Factory factory, int bits) {
+         public PalettedContainer.Data<T> createData(IdMap<T> p_188092_, PaletteResize<T> p_188093_, int p_188094_) {
+-            BitStorage bitstorage = (BitStorage)(this.bits == 0 ? new ZeroBitStorage(p_188094_) : new SimpleBitStorage(this.bits, p_188094_));
++            BitStorage bitstorage = (BitStorage)(this.bits == 0 ? ZeroBitStorage.of(p_188094_) : new SimpleBitStorage(this.bits, p_188094_));
+             Palette<T> palette = this.factory.create(this.bits, p_188092_, p_188093_, List.of());
+             return new PalettedContainer.Data<>(this, bitstorage, palette);
+         }

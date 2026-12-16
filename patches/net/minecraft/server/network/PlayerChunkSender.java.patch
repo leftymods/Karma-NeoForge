@@ -11,17 +11,20 @@
  import java.util.Comparator;
  import java.util.List;
  import java.util.Objects;
-@@ -24,14 +_,14 @@
+@@ -22,16 +_,16 @@
+ 
+ public class PlayerChunkSender {
      private static final Logger LOGGER = LogUtils.getLogger();
-     public static final float MIN_CHUNKS_PER_TICK = 0.01F;
+-    public static final float MIN_CHUNKS_PER_TICK = 0.01F;
++    public static final float MIN_CHUNKS_PER_TICK = 1.0F;
      public static final float MAX_CHUNKS_PER_TICK = 64.0F;
 -    private static final float START_CHUNKS_PER_TICK = 9.0F;
-+    private static final float START_CHUNKS_PER_TICK = 16.0F;
++    private static final float START_CHUNKS_PER_TICK = 24.0F;
      private static final int MAX_UNACKNOWLEDGED_BATCHES = 10;
      private final LongSet pendingChunks = new LongOpenHashSet();
      private final boolean memoryConnection;
 -    private float desiredChunksPerTick = 9.0F;
-+    private float desiredChunksPerTick = 16.0F;
++    private float desiredChunksPerTick = 24.0F;
      private float batchQuota;
      private int unacknowledgedBatches;
 -    private int maxUnacknowledgedBatches = 1;

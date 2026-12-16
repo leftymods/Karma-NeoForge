@@ -1,0 +1,42 @@
+--- a/net/minecraft/world/level/chunk/DataLayer.java
++++ b/net/minecraft/world/level/chunk/DataLayer.java
+@@ -23,11 +_,27 @@
+     }
+ 
+     public DataLayer(byte[] p_62556_) {
+-        this.data = p_62556_;
+-        this.defaultValue = 0;
+         if (p_62556_.length != 2048) {
+             throw (IllegalArgumentException)Util.pauseInIde(new IllegalArgumentException("DataLayer should be 2048 bytes not: " + p_62556_.length));
+         }
++        byte first = p_62556_[0];
++        int lo = first & 15;
++        if (lo == ((first >>> 4) & 15)) {
++            boolean uniform = true;
++            for (int i = 1; i < 2048; i++) {
++                if (p_62556_[i] != first) {
++                    uniform = false;
++                    break;
++                }
++            }
++            if (uniform) {
++                this.data = null;
++                this.defaultValue = lo;
++                return;
++            }
++        }
++        this.data = p_62556_;
++        this.defaultValue = 0;
+     }
+ 
+     public int get(int p_62561_, int p_62562_, int p_62563_) {
+@@ -53,6 +_,9 @@
+     }
+ 
+     private void set(int p_62558_, int p_62559_) {
++        if (this.data == null && (p_62559_ & 15) == this.defaultValue) {
++            return;
++        }
+         byte[] abyte = this.getData();
+         int i = getByteIndex(p_62558_);
+         int j = getNibbleIndex(p_62558_);
