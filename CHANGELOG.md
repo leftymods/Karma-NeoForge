@@ -1,0 +1,101 @@
+# Changelog
+
+Karma NeoForge 1.21.1 fork. This file covers every change made since the first Karma commit
+`0857a4bd6` (2026-12-15). Commit hashes refer to this repository.
+
+## Unreleased
+
+### POI lookups (`PoiManager`)
+- `findClosest(...)`, `findClosestWithType(...)` and the filtered `findClosest(...)` now use a
+  branch-and-bound scan: whole 16³ sections whose bounding box cannot beat the best match found so
+  far are skipped without loading or scanning them. The returned position is still the nearest
+  matching POI; only tie-breaking between equally distant records may differ.
+- `getInChunk(...)` no longer creates a `SectionPos` object per vertical section
+  (`SectionPos.asLong(...)`) and folds the `Optional` pipeline into the section stream.
+- `getRandom(...)` uses reservoir sampling over matching records instead of copying every record
+  into a list and shuffling it. The distribution over matching records is the same.
+- Public API is unchanged.
+
+### Light task processing (`ThreadedLevelLightEngine`)
+- Processed tasks are removed from the task list with one bulk `removeElements(...)` instead of
+  `iterator.remove()` per task (which shifted the tail on every removal).
+- `runUpdate()` uses the existing `taskPerBatch` field instead of a hard-coded `1000`.
+- Public API is unchanged.
+
+### Work in progress (working tree)
+- `GoalSelector`: flag bitmasks instead of `EnumSet` iteration.
+- `EntitySectionStorage`: narrowed section-id range iteration.
+- `HopperBlockEntity` / `ZeroBitStorage`: working-tree edits pending review.
+
+## 2026-12-16
+
+### Chunk streaming, server ticking and scheduling
+- `96dfe779a` Optimize chunk streaming, tick scheduling and resource loading for modded worlds:
+  `ChunkMap`, `ServerChunkCache`, `ServerLevel`, `PlayerChunkSender`, `LevelTicks`, `PathFinder`,
+  `IOWorker`, `RegionFile`/`RegionFileStorage`, `Explosion`, `Level`, `StateHolder`,
+  `StateDefinition`, `ThreadingDetector`, plus client model/texture/sound paths.
+- `efb598637` Reduce chunk memory use, smooth frame workloads and optimize server fluid ticks:
+  `ChunkHolder`, `ServerChunkCache`, `ChunkAccess`, `LevelChunk`, `PalettedContainer`,
+  `FlowingFluid`, `LevelChunkTicks`, `ProtoChunkTicks`, `ThreadingDetector`.
+- `64ae327f7` Optimize high-chunk-count ticking, `PathFinder` and `Shapes`
+  (`ChunkMap`, `ServerChunkCache`, `ServerLevel`, `PathFinder`, `Shapes`).
+- `41c334432` Async empty `ProtoChunk` creation, lock-free `ThreadingDetector`, faster
+  `PlayerChunkSender` streaming.
+- `a8fa70ba7` Accelerate world creation prep and add an adaptive TPS stability guard
+  (`MinecraftServer`, `ServerChunkCache`, `ServerLevel`, `ServerAdvancementManager`,
+  `TagNetworkSerialization`, `GameRules`, `Climate`, `LevelTicks`).
+- `014428b86` Move parallel chunk generation to `ChunkMap.applyStep` (fixes the
+  BiomesWe'veGone Mixin crash) and compact `RecipeManager` error logs.
+- `5aa9e2722` Fix the `OctahedralGroup.rotate` lazy-init race under parallel structure generation.
+
+### Client rendering, frame pacing and loading
+- `0e77ce010` 60+ FPS client frame pacing, 2 ms upload budget, adaptive `animateTick`/particles,
+  worker priority (`Minecraft`, `ClientLevel`, `ParticleEngine`, `SectionRenderDispatcher`,
+  `PlayerChunkSender`).
+- `68a4e4a9a` Fix the native chunk mesh memory leak and optimize client chunk rendering
+  (`LevelRenderer`, `SectionRenderDispatcher`).
+- `01982bad5` Free `ModelBakery` caches after baking, parallelize mipmaps/model/loot loading,
+  intern variant strings and `BitSet`s.
+- `4450be2c7` Faster `LoadingOverlay`, parallel `SPAWN`/`SoundManager`.
+- `2dc260aee` Keep `Collection.forEach` in `SpriteLoader.stitch` for quick_pack Mixin compatibility.
+
+### Memory / RAM
+- `a94b3ee7a` Reduce client/server RAM in `BakedQuad`, `SimpleBakedModel`, `ResourceLocation`.
+- `4450be2c7` `DataLayer`, `ZeroBitStorage`, `PalettedContainer`, `LevelChunk`.
+- `efb598637` `ChunkAccess`, `LevelChunk`, `PalettedContainer`.
+- `bcacc16dd` BlockState cache deduplication.
+
+### Loading, resources and language
+- `bcacc16dd` Instant language switching, faster `PerlinNoise`.
+- `01982bad5` Parallel model/mipmap/loot loading.
+- `96dfe779a` `ParallelReload`, `ResourcePackLoader`, `PackMetadataReader`, `Pack`,
+  `MultiPackResourceManager`, `SoundManager`, `ModelManager`, `MultiPartBakedModel`,
+  `SpriteLoader`, `BakedQuad`.
+
+### Entities, crafting and block states
+- `0857a4bd6` First Karma batch: multithreaded chunk work, RAM, worldgen, crafting, GUI and
+  entity optimizations (`Util`, `Minecraft`, `Font`, `GuiGraphics`, `ParticleEngine`,
+  `RegistryDataLoader`, `ChunkMap`, `ServerChunkCache`, `PlayerChunkSender`, `TagLoader`,
+  `Entity`, `LivingEntity`, `Ingredient`, `RecipeManager`, `Explosion`, `HopperBlockEntity`,
+  `StateDefinition`, `StateHolder`, `ChunkStatusTasks`, `RegionFileStorage`, `ImprovedNoise`).
+- `bcacc16dd` BlockState cache deduplication.
+- `014428b86` `RecipeManager` log compaction.
+
+### Fixes and compatibility
+- `36741e36b` Fix `GameRules.NEXT_FAST_INDEX` static-init order before `RULE_DOFIRETICK`.
+- `5aa9e2722` `OctahedralGroup.rotate` race.
+- `014428b86` BiomesWe'veGone Mixin crash.
+- `a94b3ee7a` `Explosion` local-variable table fix for Sable.
+- `2dc260aee` quick_pack Mixin compatibility.
+- `c53b19c82` `emi_loot` `ReloadableServerRegistries` Mixin fix.
+
+### Crash handling
+- `c53b19c82` `KarmaCrashScreen`: in-game crash recovery
+  (`src/main/java/net/neoforged/neoforge/client/gui/KarmaCrashScreen.java`).
+
+### Tests and infrastructure
+- `96dfe779a` adds JUnit coverage: `BlockStateTransitionTest`, `ChunkGenerationSchedulerTest`,
+  `ChunkReadTest`, `ModelIsolationTest`, `PackDiscoveryTest`, `ParallelReloadTest`,
+  `PathFinderTest`, `RecipeReloadTest`, `ThreadingDetectorTest`, `TickBudgetTest`.
+- `efb598637` adds `PaletteMemoryTest`.
+- New loader-side classes: `ChunkGenerationScheduler`, `ParallelReload`, `PackMetadataReader`.
