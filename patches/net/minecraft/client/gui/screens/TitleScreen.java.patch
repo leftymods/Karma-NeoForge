@@ -1,17 +1,24 @@
 --- a/net/minecraft/client/gui/screens/TitleScreen.java
 +++ b/net/minecraft/client/gui/screens/TitleScreen.java
-@@ -114,11 +_,14 @@
+@@ -114,11 +_,21 @@
          int i = this.font.width(COPYRIGHT_TEXT);
          int j = this.width - i - 2;
          int k = 24;
 -        int l = this.height / 4 + 48;
 +        int l = this.height / 4 + 32;
++        net.neoforged.neoforge.client.KarmaUpdateChecker.start();
          if (this.minecraft.isDemo()) {
              this.createDemoMenuOptions(l, 24);
          } else {
              this.createNormalMenuOptions(l, 24);
 +            this.addRenderableWidget(new net.neoforged.neoforge.client.gui.widget.ModsButton(Button.builder(Component.translatable("fml.menu.mods"), button -> this.minecraft.setScreen(new net.neoforged.neoforge.client.gui.ModListScreen(this)))
 +                    .pos(this.width / 2 - 100, l + 24 * 3).size(200, 20)));
++            var karmaUpdate = net.neoforged.neoforge.client.KarmaUpdateChecker.result();
++            if (karmaUpdate.available() && karmaUpdate.url() != null) {
++                this.addRenderableWidget(Button.builder(Component.literal("Обновление Karma: " + karmaUpdate.latest()), b -> Util.getPlatform().openUri(karmaUpdate.url()))
++                        .bounds(this.width / 2 - 100, l + 24 * 5, 200, 20)
++                        .build());
++            }
 +            l += 22; // Move down Options, Quit, Language, and Accessibility buttons to make room for mods button
          }
  

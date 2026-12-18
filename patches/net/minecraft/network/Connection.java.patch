@@ -68,14 +68,26 @@
          }
      }
  
-@@ -470,6 +_,7 @@
+@@ -469,7 +_,10 @@
+         return connection;
      }
  
++    private static final int READ_TIMEOUT = Integer.parseInt(System.getProperty("neoforge.readTimeout", "120"));
++
      public static ChannelFuture connect(InetSocketAddress p_290034_, boolean p_290035_, final Connection p_290031_) {
 +        net.neoforged.neoforge.network.DualStackUtils.checkIPv6(p_290034_.getAddress());
          Class<? extends SocketChannel> oclass;
          EventLoopGroup eventloopgroup;
          if (Epoll.isAvailable() && p_290035_) {
+@@ -488,7 +_,7 @@
+                 } catch (ChannelException channelexception) {
+                 }
+ 
+-                ChannelPipeline channelpipeline = p_129552_.pipeline().addLast("timeout", new ReadTimeoutHandler(30));
++                ChannelPipeline channelpipeline = p_129552_.pipeline().addLast("timeout", new ReadTimeoutHandler(READ_TIMEOUT));
+                 Connection.configureSerialization(channelpipeline, PacketFlow.CLIENTBOUND, false, p_290031_.bandwidthDebugMonitor);
+                 p_290031_.configurePacketHandler(channelpipeline);
+             }
 @@ -638,5 +_,17 @@
  
      public void setBandwidthLogger(LocalSampleLogger p_323799_) {

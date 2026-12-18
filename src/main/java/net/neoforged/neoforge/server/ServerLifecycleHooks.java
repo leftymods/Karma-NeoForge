@@ -113,6 +113,9 @@ public class ServerLifecycleHooks {
 
     public static void handleServerStarted(final MinecraftServer server) {
         NeoForge.EVENT_BUS.post(new ServerStartedEvent(server));
+        if (FMLEnvironment.dist.isDedicatedServer()) {
+            KarmaServerUpdater.start(server);
+        }
     }
 
     public static void handleServerStopping(final MinecraftServer server) {
