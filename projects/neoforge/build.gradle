@@ -145,14 +145,19 @@ neoDev {
     client {
             client()
             // Let G1 size the young generation to meet its pause target during chunk streaming.
-            jvmArguments.addAll("-Xmx6400m", "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled",
+            jvmArguments.addAll("-Xmx7G", "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled",
                     "-XX:+UseStringDeduplication", "-XX:MaxGCPauseMillis=35")
+            programArguments.addAll("--username", "leftymods")
             systemProperty("max.bg.threads", "8")
             systemProperty("karma.chunkDecodeThreads", "3")
     }
 
     server {
             server()
+            // Match the tuned production-server JVM flags so modded worlds don't GC-stall in dev runs.
+            jvmArguments.addAll("-Xmx6G", "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled",
+                    "-XX:+UseStringDeduplication", "-XX:MaxGCPauseMillis=50")
+            systemProperty("karma.chunkDecodeThreads", "3")
     }
 
     gameTestServer {
@@ -398,5 +403,22 @@ publishing {
     }
     repositories {
         maven gradleutils.getPublishingMaven()
+    }
+}
+
+// Numismatics parses -Dlog4j2.configurationFile as a URI in dev environments, but NeoDev passes a raw
+// Windows path (backslashes + spaces), which is not a valid URI and aborts mod construction.
+// Rewrite it to a proper file: URI right before the client run starts.
+tasks.named('runClient').configure {
+    def argsFile = layout.buildDirectory.file('neodev/clientRunVmArgs.txt').get().asFile
+    def xmlFile = layout.buildDirectory.file('neodev/clientLog4j2.xml').get().asFile
+    doFirst {
+        if (argsFile.exists() && xmlFile.exists()) {
+            def text = argsFile.text
+            def fixed = text.replaceAll(/(?m)^"-Dlog4j2\.configurationFile=.*"$/, '"-Dlog4j2.configurationFile=' + xmlFile.toURI() + '"')
+            if (fixed != text) {
+                argsFile.text = fixed
+            }
+        }
     }
 }
