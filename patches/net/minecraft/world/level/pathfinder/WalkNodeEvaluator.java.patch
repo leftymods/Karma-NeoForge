@@ -1,14 +1,20 @@
 --- a/net/minecraft/world/level/pathfinder/WalkNodeEvaluator.java
 +++ b/net/minecraft/world/level/pathfinder/WalkNodeEvaluator.java
-@@ -471,6 +_,12 @@
+@@ -466,11 +_,18 @@
+     }
+ 
+     public static PathType checkNeighbourBlocks(PathfindingContext p_331893_, int p_332169_, int p_330433_, int p_331506_, PathType p_326944_) {
++        BlockPos currentEvalPos = p_331893_.currentEvalPos();
++        BlockState blockState = p_331893_.level().getBlockState(currentEvalPos);
++        net.minecraft.world.level.material.FluidState fluidState = blockState.getFluidState();
+         for (int i = -1; i <= 1; i++) {
+             for (int j = -1; j <= 1; j++) {
                  for (int k = -1; k <= 1; k++) {
                      if (i != 0 || k != 0) {
                          PathType pathtype = p_331893_.getPathTypeFromState(p_332169_ + i, p_330433_ + j, p_331506_ + k);
-+                        BlockState blockState = p_331893_.level().getBlockState(p_331893_.currentEvalPos());
-+                        PathType blockPathType = blockState.getAdjacentBlockPathType(p_331893_.level(), p_331893_.currentEvalPos(), null, pathtype);
++                        PathType blockPathType = blockState.getAdjacentBlockPathType(p_331893_.level(), currentEvalPos, null, pathtype);
 +                        if (blockPathType != null) return blockPathType;
-+                        net.minecraft.world.level.material.FluidState fluidState = blockState.getFluidState();
-+                        PathType fluidPathType = fluidState.getAdjacentBlockPathType(p_331893_.level(), p_331893_.currentEvalPos(), null, pathtype);
++                        PathType fluidPathType = fluidState.getAdjacentBlockPathType(p_331893_.level(), currentEvalPos, null, pathtype);
 +                        if (fluidPathType != null) return fluidPathType;
                          if (pathtype == PathType.DAMAGE_OTHER) {
                              return PathType.DANGER_OTHER;
