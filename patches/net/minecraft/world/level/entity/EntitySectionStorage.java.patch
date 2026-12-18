@@ -1,0 +1,46 @@
+--- a/net/minecraft/world/level/entity/EntitySectionStorage.java
++++ b/net/minecraft/world/level/entity/EntitySectionStorage.java
+@@ -40,24 +_,25 @@
+         int i1 = SectionPos.posToSectionCoord(p_188363_.maxX + 2.0);
+         int j1 = SectionPos.posToSectionCoord(p_188363_.maxY + 0.0);
+         int k1 = SectionPos.posToSectionCoord(p_188363_.maxZ + 2.0);
+-
+-        for (int l1 = j; l1 <= i1; l1++) {
+-            long i2 = SectionPos.asLong(l1, 0, 0);
+-            long j2 = SectionPos.asLong(l1, -1, -1);
+-            LongIterator longiterator = this.sectionIds.subSet(i2, j2 + 1L).iterator();
+-
+-            while (longiterator.hasNext()) {
+-                long k2 = longiterator.nextLong();
+-                int l2 = SectionPos.y(k2);
+-                int i3 = SectionPos.z(k2);
+-                if (l2 >= k && l2 <= j1 && i3 >= l && i3 <= k1) {
+-                    EntitySection<T> entitysection = this.sections.get(k2);
+-                    if (entitysection != null
+-                        && !entitysection.isEmpty()
+-                        && entitysection.getStatus().isAccessible()
+-                        && p_261588_.accept(entitysection).shouldAbort()) {
+-                        return;
+-                    }
++        if (j > i1) {
++            return;
++        }
++
++        long minSectionKey = SectionPos.asLong(j, 0, 0);
++        long maxSectionKey = SectionPos.asLong(i1, -1, -1) + 1L;
++        LongIterator longiterator = this.sectionIds.subSet(minSectionKey, maxSectionKey).iterator();
++
++        while (longiterator.hasNext()) {
++            long k2 = longiterator.nextLong();
++            int l2 = SectionPos.y(k2);
++            int i3 = SectionPos.z(k2);
++            if (l2 >= k && l2 <= j1 && i3 >= l && i3 <= k1) {
++                EntitySection<T> entitysection = this.sections.get(k2);
++                if (entitysection != null
++                    && !entitysection.isEmpty()
++                    && entitysection.getStatus().isAccessible()
++                    && p_261588_.accept(entitysection).shouldAbort()) {
++                    return;
+                 }
+             }
+         }
