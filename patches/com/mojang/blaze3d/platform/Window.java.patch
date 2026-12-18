@@ -30,36 +30,11 @@
          LOGGER.error("########## GL ERROR ##########");
          LOGGER.error("@ {}", this.errorSection);
          LOGGER.error("{}: {}", p_85383_, s);
-@@ -254,8 +_,16 @@
-         int[] aint = new int[1];
-         int[] aint1 = new int[1];
+@@ -256,6 +_,7 @@
          GLFW.glfwGetFramebufferSize(this.window, aint, aint1);
--        this.framebufferWidth = aint[0] > 0 ? aint[0] : 1;
--        this.framebufferHeight = aint1[0] > 0 ? aint1[0] : 1;
-+        int i = aint[0];
-+        int j = aint1[0];
-+        if (i <= 0 || j <= 0) {
-+            net.neoforged.fml.loading.ImmediateWindowHandler.updateFBSize(w -> this.framebufferWidth = w, h -> this.framebufferHeight = h);
-+        } else {
-+            this.framebufferWidth = i;
-+            this.framebufferHeight = j;
-+        }
-+        this.framebufferWidth = this.framebufferWidth > 0 ? this.framebufferWidth : 1;
-+        this.framebufferHeight = this.framebufferHeight > 0 ? this.framebufferHeight : 1;
+         this.framebufferWidth = aint[0] > 0 ? aint[0] : 1;
+         this.framebufferHeight = aint1[0] > 0 ? aint1[0] : 1;
++        if (this.framebufferHeight == 0 || this.framebufferWidth==0) net.neoforged.fml.loading.ImmediateWindowHandler.updateFBSize(w->this.framebufferWidth=w, h->this.framebufferHeight=h);
      }
  
      private void onResize(long p_85428_, int p_85429_, int p_85430_) {
-@@ -284,11 +_,12 @@
-     }
- 
-     public void updateDisplay() {
--        RenderSystem.flipFrame(this.window);
-         if (this.fullscreen != this.actuallyFullscreen) {
-             this.actuallyFullscreen = this.fullscreen;
-             this.updateFullscreen(this.vsync);
-+            return;
-         }
-+        RenderSystem.flipFrame(this.window);
-     }
- 
-     public Optional<VideoMode> getPreferredFullscreenVideoMode() {
