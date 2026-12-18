@@ -1,39 +1,5 @@
 --- a/net/minecraft/world/level/block/entity/HopperBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
-@@ -97,7 +_,32 @@
-         p_155577_.tickedGameTime = p_155574_.getGameTime();
-         if (!p_155577_.isOnCooldown()) {
-             p_155577_.setCooldown(0);
--            tryMoveItems(p_155574_, p_155575_, p_155576_, p_155577_, () -> suckInItems(p_155574_, p_155577_));
-+            tryMoveItemsDirect(p_155574_, p_155575_, p_155576_, p_155577_);
-+        }
-+    }
-+
-+    private static boolean tryMoveItemsDirect(Level p_155579_, BlockPos p_155580_, BlockState p_155581_, HopperBlockEntity p_155582_) {
-+        if (p_155579_.isClientSide) {
-+            return false;
-+        } else {
-+            if (!p_155582_.isOnCooldown() && p_155581_.getValue(HopperBlock.ENABLED)) {
-+                boolean flag = false;
-+                if (!p_155582_.isEmpty()) {
-+                    flag = ejectItems(p_155579_, p_155580_, p_155582_);
-+                }
-+
-+                if (!p_155582_.inventoryFull()) {
-+                    flag |= suckInItems(p_155579_, p_155582_);
-+                }
-+
-+                if (flag) {
-+                    p_155582_.setCooldown(8);
-+                    setChanged(p_155579_, p_155580_, p_155581_);
-+                    return true;
-+                }
-+            }
-+
-+            return false;
-         }
-     }
- 
 @@ -137,6 +_,7 @@
      }
  
