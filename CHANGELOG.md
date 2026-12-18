@@ -35,6 +35,19 @@ Karma NeoForge 1.21.1 fork. This file covers every change made since the first K
 - `ViewArea.repositionCamera(...)` hoists all loop invariants out of the vertical loop.
 - Public API is unchanged.
 
+### Window and frame pacing
+- `RenderSystem.limitDisplayFPS(...)` now keeps the ideal deadline instead of the actual wake-up time.
+  Previously each timer overshoot shifted the next deadline, so the effective frame rate slowly
+  drifted below the configured FPS limit; a long pause or slow frame now resynchronises the cadence
+  instead of producing a burst of unthrottled frames, and non-positive limits are ignored.
+- Removed the unconditional `Thread.yield()` after every rendered frame in `Minecraft.runTick()`.
+  It forced an extra scheduler round-trip each frame without any game-logic purpose.
+- `Window.updateDisplay()` no longer swaps buffers on the frame that toggles fullscreen; the window
+  is recreated by `updateFullscreen(...)` on that frame, so the old swap was wasted work.
+- `Window.refreshFramebufferSize()` only asks NeoForge's early window handler for a fallback size
+  when GLFW actually reports a zero/negative framebuffer, and keeps the result clamped to at least 1.
+- Public API is unchanged.
+
 ### Work in progress (working tree)
 - `GoalSelector`: flag bitmasks instead of `EnumSet` iteration (compiled, tests pass).
 - `EntitySectionStorage`: merged section-id range (compiled, tests pass; `SectionPos.asLong`
