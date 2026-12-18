@@ -35,6 +35,29 @@ Karma NeoForge 1.21.1 fork. This file covers every change made since the first K
 - `ViewArea.repositionCamera(...)` hoists all loop invariants out of the vertical loop.
 - Public API is unchanged.
 
+### Fluid ticks (`FlowingFluid`)
+- `getFlowing(int, boolean)` and `getSource(boolean)` cache canonical `FluidState` instances per fluid
+  (validated against `getFlowing()`/`getSource()`), skipping repeated neighbour-table transitions
+  and boxed property lookups on the spread path.
+- `canPassThroughWall(...)` uses an allocation-free direct-mapped per-thread occlusion cache keyed
+  by block-state identity and direction instead of allocating a `BlockStatePairKey` for the linked
+  hash map; blocks with dynamic shapes still bypass the cache.
+- `getSpread(...)`/`getSlopeDistance(...)` use explicit `get`/`put` instead of allocating
+  `computeIfAbsent` lambdas, and reuse the block state already fetched instead of calling
+  `Level.getFluidState(pos)` again.
+- Public API, spread order/events and existing Lithium hooks are unchanged.
+
+### Natural mob spawning (`NaturalSpawner`)
+- `isRightDistanceToPlayerAndSpawnPoint(...)` computes the 24-block spawn check with primitive
+  distance arithmetic and compares chunk coordinates directly instead of allocating `Vec3`/`ChunkPos`
+  per candidate.
+- `spawnCategoryForPosition(...)` resolves `getBiome(...)` once per spawn-selection attempt and
+  passes the holder through the spawn checks, removing the duplicate biome lookup while still posting
+  both `PotentialSpawns` events and preserving `RandomSource` order.
+- Existing private method signatures are kept as overloads; the
+  `addFreshEntityWithPassengers` call site and `isInNetherFortressBounds`/`spawnMobsForChunkGeneration`
+  paths used by mod mixins are unchanged. Public API is unchanged.
+
 ### Work in progress (working tree)
 - `GoalSelector`: flag bitmasks instead of `EnumSet` iteration (compiled, tests pass).
 - `EntitySectionStorage`: merged section-id range (compiled, tests pass; `SectionPos.asLong`

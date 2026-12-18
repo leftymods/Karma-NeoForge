@@ -1,5 +1,68 @@
 --- a/net/minecraft/world/level/material/FlowingFluid.java
 +++ b/net/minecraft/world/level/material/FlowingFluid.java
+@@ -2,7 +_,6 @@
+ 
+ import com.google.common.collect.Maps;
+ import com.mojang.datafixers.util.Pair;
+-import it.unimi.dsi.fastutil.objects.Object2ByteLinkedOpenHashMap;
+ import it.unimi.dsi.fastutil.shorts.Short2BooleanMap;
+ import it.unimi.dsi.fastutil.shorts.Short2BooleanOpenHashMap;
+ import it.unimi.dsi.fastutil.shorts.Short2ObjectMap;
+@@ -33,17 +_,26 @@
+ public abstract class FlowingFluid extends Fluid {
+     public static final BooleanProperty FALLING = BlockStateProperties.FALLING;
+     public static final IntegerProperty LEVEL = BlockStateProperties.LEVEL_FLOWING;
+-    private static final int CACHE_SIZE = 200;
+-    private static final ThreadLocal<Object2ByteLinkedOpenHashMap<Block.BlockStatePairKey>> OCCLUSION_CACHE = ThreadLocal.withInitial(() -> {
+-        Object2ByteLinkedOpenHashMap<Block.BlockStatePairKey> object2bytelinkedopenhashmap = new Object2ByteLinkedOpenHashMap<Block.BlockStatePairKey>(200) {
+-            @Override
+-            protected void rehash(int p_76102_) {
+-            }
+-        };
+-        object2bytelinkedopenhashmap.defaultReturnValue((byte)127);
+-        return object2bytelinkedopenhashmap;
+-    });
++    private static final int CACHE_SIZE = 256;
++    private static final ThreadLocal<OcclusionCache> OCCLUSION_CACHE = ThreadLocal.withInitial(OcclusionCache::new);
+     private final Map<FluidState, VoxelShape> shapes = Maps.newIdentityHashMap();
++    private volatile FluidState[] flowingCache;
++    private volatile FluidState[] sourceCache;
++
++    private static final class OcclusionCache {
++        private final BlockState[] first = new BlockState[CACHE_SIZE];
++        private final BlockState[] second = new BlockState[CACHE_SIZE];
++        private final Direction[] directions = new Direction[CACHE_SIZE];
++        private final byte[] results = new byte[CACHE_SIZE];
++
++        private int slot(BlockState p_76065_, BlockState p_76067_, Direction p_76062_) {
++            int i = System.identityHashCode(p_76065_);
++            i = 31 * i + System.identityHashCode(p_76067_);
++            i = 31 * i + p_76062_.ordinal();
++            i ^= i >>> 16;
++            return i & (CACHE_SIZE - 1);
++        }
++    }
+ 
+     @Override
+     protected void createFluidStateDefinition(StateDefinition.Builder<Fluid, FluidState> p_76046_) {
+@@ -122,7 +_,7 @@
+             BlockState blockstate1 = p_255851_.getBlockState(blockpos);
+             FluidState fluidstate = this.getNewLiquid(p_255851_, blockpos, blockstate1);
+             if (this.canSpreadTo(
+-                p_255851_, p_76012_, blockstate, Direction.DOWN, blockpos, blockstate1, p_255851_.getFluidState(blockpos), fluidstate.getType()
++                p_255851_, p_76012_, blockstate, Direction.DOWN, blockpos, blockstate1, blockstate1.getFluidState(), fluidstate.getType()
+             )) {
+                 this.spreadTo(p_255851_, blockpos, blockstate1, Direction.DOWN, fluidstate);
+                 if (this.sourceNeighborCount(p_255851_, p_76012_) >= 3) {
+@@ -148,7 +_,7 @@
+                 FluidState fluidstate = entry.getValue();
+                 BlockPos blockpos = p_76016_.relative(direction);
+                 BlockState blockstate = p_256644_.getBlockState(blockpos);
+-                if (this.canSpreadTo(p_256644_, p_76016_, p_76018_, direction, blockpos, blockstate, p_256644_.getFluidState(blockpos), fluidstate.getType())) {
++                if (this.canSpreadTo(p_256644_, p_76016_, p_76018_, direction, blockpos, blockstate, blockstate.getFluidState(), fluidstate.getType())) {
+                     this.spreadTo(p_256644_, blockpos, blockstate, direction, fluidstate);
+                 }
+             }
 @@ -164,7 +_,7 @@
              BlockState blockstate = p_256464_.getBlockState(blockpos);
              FluidState fluidstate = blockstate.getFluidState();
@@ -18,10 +81,104 @@
              BlockState blockstate1 = p_256464_.getBlockState(p_76037_.below());
              FluidState fluidstate1 = blockstate1.getFluidState();
              if (blockstate1.isSolid() || this.isSourceBlockOfThisType(fluidstate1)) {
-@@ -238,6 +_,15 @@
-         return this.getSource().defaultFluidState().setValue(FALLING, Boolean.valueOf(p_76069_));
+@@ -194,33 +_,27 @@
      }
  
+     private boolean canPassThroughWall(Direction p_76062_, BlockGetter p_76063_, BlockPos p_76064_, BlockState p_76065_, BlockPos p_76066_, BlockState p_76067_) {
+-        Object2ByteLinkedOpenHashMap<Block.BlockStatePairKey> object2bytelinkedopenhashmap;
+-        if (!p_76065_.getBlock().hasDynamicShape() && !p_76067_.getBlock().hasDynamicShape()) {
+-            object2bytelinkedopenhashmap = OCCLUSION_CACHE.get();
+-        } else {
+-            object2bytelinkedopenhashmap = null;
+-        }
+-
+-        Block.BlockStatePairKey block$blockstatepairkey;
+-        if (object2bytelinkedopenhashmap != null) {
+-            block$blockstatepairkey = new Block.BlockStatePairKey(p_76065_, p_76067_, p_76062_);
+-            byte b0 = object2bytelinkedopenhashmap.getAndMoveToFirst(block$blockstatepairkey);
+-            if (b0 != 127) {
+-                return b0 != 0;
++        OcclusionCache occlusioncache = !p_76065_.getBlock().hasDynamicShape() && !p_76067_.getBlock().hasDynamicShape()
++            ? OCCLUSION_CACHE.get()
++            : null;
++        int i = 0;
++        if (occlusioncache != null) {
++            i = occlusioncache.slot(p_76065_, p_76067_, p_76062_);
++            if (occlusioncache.first[i] == p_76065_
++                && occlusioncache.second[i] == p_76067_
++                && occlusioncache.directions[i] == p_76062_) {
++                return occlusioncache.results[i] != 0;
+             }
+-        } else {
+-            block$blockstatepairkey = null;
+         }
+ 
+         VoxelShape voxelshape1 = p_76065_.getCollisionShape(p_76063_, p_76064_);
+         VoxelShape voxelshape = p_76067_.getCollisionShape(p_76063_, p_76066_);
+         boolean flag = !Shapes.mergedFaceOccludes(voxelshape1, voxelshape, p_76062_);
+-        if (object2bytelinkedopenhashmap != null) {
+-            if (object2bytelinkedopenhashmap.size() == 200) {
+-                object2bytelinkedopenhashmap.removeLastByte();
+-            }
+-
+-            object2bytelinkedopenhashmap.putAndMoveToFirst(block$blockstatepairkey, (byte)(flag ? 1 : 0));
++        if (occlusioncache != null) {
++            occlusioncache.first[i] = p_76065_;
++            occlusioncache.second[i] = p_76067_;
++            occlusioncache.directions[i] = p_76062_;
++            occlusioncache.results[i] = (byte)(flag ? 1 : 0);
+         }
+ 
+         return flag;
+@@ -229,15 +_,56 @@
+     public abstract Fluid getFlowing();
+ 
+     public FluidState getFlowing(int p_75954_, boolean p_75955_) {
+-        return this.getFlowing().defaultFluidState().setValue(LEVEL, Integer.valueOf(p_75954_)).setValue(FALLING, Boolean.valueOf(p_75955_));
++        if (p_75954_ >= 1 && p_75954_ <= 8) {
++            FluidState[] fluidstates = this.flowingCache;
++            if (fluidstates == null) {
++                fluidstates = new FluidState[16];
++                this.flowingCache = fluidstates;
++            }
++
++            int i = (p_75954_ - 1) * 2 + (p_75955_ ? 1 : 0);
++            FluidState fluidstate = fluidstates[i];
++            if (fluidstate != null && fluidstate.getType() == this.getFlowing()) {
++                return fluidstate;
++            } else {
++                fluidstate = this.getFlowing().defaultFluidState().setValue(LEVEL, Integer.valueOf(p_75954_)).setValue(FALLING, Boolean.valueOf(p_75955_));
++                fluidstates[i] = fluidstate;
++                return fluidstate;
++            }
++        } else {
++            return this.getFlowing().defaultFluidState().setValue(LEVEL, Integer.valueOf(p_75954_)).setValue(FALLING, Boolean.valueOf(p_75955_));
++        }
+     }
+ 
+     public abstract Fluid getSource();
+ 
+     public FluidState getSource(boolean p_76069_) {
+-        return this.getSource().defaultFluidState().setValue(FALLING, Boolean.valueOf(p_76069_));
+-    }
+-
++        FluidState[] fluidstates = this.sourceCache;
++        if (fluidstates == null) {
++            fluidstates = new FluidState[2];
++            this.sourceCache = fluidstates;
++        }
++
++        int i = p_76069_ ? 1 : 0;
++        FluidState fluidstate = fluidstates[i];
++        if (fluidstate != null && fluidstate.getType() == this.getSource()) {
++            return fluidstate;
++        } else {
++            fluidstate = this.getSource().defaultFluidState().setValue(FALLING, Boolean.valueOf(p_76069_));
++            fluidstates[i] = fluidstate;
++            return fluidstate;
++        }
++    }
++
 +    @Override
 +    public boolean canConvertToSource(FluidState state, Level level, BlockPos pos) {
 +        return this.canConvertToSource(level);
@@ -34,6 +191,39 @@
      protected abstract boolean canConvertToSource(Level p_256009_);
  
      protected void spreadTo(LevelAccessor p_76005_, BlockPos p_76006_, BlockState p_76007_, Direction p_76008_, FluidState p_76009_) {
+@@ -276,18 +_,26 @@
+             if (direction != p_76030_) {
+                 BlockPos blockpos = p_76028_.relative(direction);
+                 short short1 = getCacheKey(p_76032_, blockpos);
+-                Pair<BlockState, FluidState> pair = p_76033_.computeIfAbsent(short1, p_284932_ -> {
++                Pair<BlockState, FluidState> pair = p_76033_.get(short1);
++                if (pair == null) {
+                     BlockState blockstate1 = p_76027_.getBlockState(blockpos);
+-                    return Pair.of(blockstate1, blockstate1.getFluidState());
+-                });
++                    pair = Pair.of(blockstate1, blockstate1.getFluidState());
++                    p_76033_.put(short1, pair);
++                }
++
+                 BlockState blockstate = pair.getFirst();
+                 FluidState fluidstate = pair.getSecond();
+                 if (this.canPassThrough(p_76027_, this.getFlowing(), p_76028_, p_76031_, direction, blockpos, blockstate, fluidstate)) {
+-                    boolean flag = p_76034_.computeIfAbsent(short1, p_192912_ -> {
++                    boolean flag;
++                    if (p_76034_.containsKey(short1)) {
++                        flag = p_76034_.get(short1);
++                    } else {
+                         BlockPos blockpos1 = blockpos.below();
+                         BlockState blockstate1 = p_76027_.getBlockState(blockpos1);
+-                        return this.isWaterHole(p_76027_, this.getFlowing(), blockpos, blockstate, blockpos1, blockstate1);
+-                    });
++                        flag = this.isWaterHole(p_76027_, this.getFlowing(), blockpos, blockstate, blockpos1, blockstate1);
++                        p_76034_.put(short1, flag);
++                    }
++
+                     if (flag) {
+                         return p_76029_;
+                     }
 @@ -350,6 +_,7 @@
  
      protected Map<Direction, FluidState> getSpread(Level p_256191_, BlockPos p_76081_, BlockState p_76082_) {
@@ -42,8 +232,20 @@
          Map<Direction, FluidState> map = Maps.newEnumMap(Direction.class);
          Short2ObjectMap<Pair<BlockState, FluidState>> short2objectmap = new Short2ObjectOpenHashMap<>();
          Short2BooleanMap short2booleanmap = new Short2BooleanOpenHashMap();
-@@ -363,6 +_,11 @@
-             });
+@@ -357,22 +_,38 @@
+         for (Direction direction : Direction.Plane.HORIZONTAL) {
+             BlockPos blockpos = p_76081_.relative(direction);
+             short short1 = getCacheKey(p_76081_, blockpos);
+-            Pair<BlockState, FluidState> pair = short2objectmap.computeIfAbsent(short1, p_284929_ -> {
++            Pair<BlockState, FluidState> pair = short2objectmap.get(short1);
++            if (pair == null) {
+                 BlockState blockstate1 = p_256191_.getBlockState(blockpos);
+-                return Pair.of(blockstate1, blockstate1.getFluidState());
+-            });
++                pair = Pair.of(blockstate1, blockstate1.getFluidState());
++                short2objectmap.put(short1, pair);
++            }
++
              BlockState blockstate = pair.getFirst();
              FluidState fluidstate = pair.getSecond();
 +            // canPassThrough always rejects a matching source. Avoid probing its neighbours
@@ -54,7 +256,18 @@
              FluidState fluidstate1 = this.getNewLiquid(p_256191_, blockpos, blockstate);
              if (this.canPassThrough(p_256191_, fluidstate1.getType(), p_76081_, p_76082_, direction, blockpos, blockstate, fluidstate)) {
                  BlockPos blockpos1 = blockpos.below();
-@@ -373,6 +_,9 @@
+-                boolean flag = short2booleanmap.computeIfAbsent(short1, p_255612_ -> {
++                boolean flag;
++                if (short2booleanmap.containsKey(short1)) {
++                    flag = short2booleanmap.get(short1);
++                } else {
+                     BlockState blockstate1 = p_256191_.getBlockState(blockpos1);
+-                    return this.isWaterHole(p_256191_, this.getFlowing(), blockpos, blockstate, blockpos1, blockstate1);
+-                });
++                    flag = this.isWaterHole(p_256191_, this.getFlowing(), blockpos, blockstate, blockpos1, blockstate1);
++                    short2booleanmap.put(short1, flag);
++                }
++
                  int j;
                  if (flag) {
                      j = 0;

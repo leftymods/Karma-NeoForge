@@ -1,7 +1,18 @@
 --- a/net/minecraft/world/level/NaturalSpawner.java
 +++ b/net/minecraft/world/level/NaturalSpawner.java
-@@ -45,6 +_,7 @@
- import net.minecraft.world.phys.Vec3;
+@@ -4,7 +_,6 @@
+ import it.unimi.dsi.fastutil.objects.Object2IntMap;
+ import it.unimi.dsi.fastutil.objects.Object2IntMaps;
+ import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+-import java.util.Objects;
+ import java.util.Optional;
+ import java.util.function.Consumer;
+ import java.util.stream.Stream;
+@@ -42,9 +_,9 @@
+ import net.minecraft.world.level.levelgen.structure.Structure;
+ import net.minecraft.world.level.levelgen.structure.structures.NetherFortressStructure;
+ import net.minecraft.world.level.material.FluidState;
+-import net.minecraft.world.phys.Vec3;
  import org.slf4j.Logger;
  
 +// TODO: ForgeHooks.canEntitySpawn
@@ -17,6 +28,41 @@
              if (mobcategory != MobCategory.MISC) {
                  BlockPos blockpos = entity.blockPosition();
                  p_186527_.query(
+@@ -168,9 +_,17 @@
+                     if (player != null) {
+                         double d2 = player.distanceToSqr(d0, (double)i, d1);
+                         if (isRightDistanceToPlayerAndSpawnPoint(p_47040_, p_47041_, blockpos$mutableblockpos, d2)) {
++                            Holder<Biome> biomeholder = null;
+                             if (mobspawnsettings$spawnerdata == null) {
++                                biomeholder = p_47040_.getBiome(blockpos$mutableblockpos);
+                                 Optional<MobSpawnSettings.SpawnerData> optional = getRandomSpawnMobAt(
+-                                    p_47040_, structuremanager, chunkgenerator, p_47039_, p_47040_.random, blockpos$mutableblockpos
++                                    p_47040_,
++                                    structuremanager,
++                                    chunkgenerator,
++                                    p_47039_,
++                                    p_47040_.random,
++                                    blockpos$mutableblockpos,
++                                    biomeholder
+                                 );
+                                 if (optional.isEmpty()) {
+                                     break;
+@@ -182,7 +_,14 @@
+                             }
+ 
+                             if (isValidSpawnPostitionForType(
+-                                    p_47040_, p_47039_, structuremanager, chunkgenerator, mobspawnsettings$spawnerdata, blockpos$mutableblockpos, d2
++                                    p_47040_,
++                                    p_47039_,
++                                    structuremanager,
++                                    chunkgenerator,
++                                    mobspawnsettings$spawnerdata,
++                                    blockpos$mutableblockpos,
++                                    d2,
++                                    biomeholder
+                                 )
+                                 && p_47043_.test(mobspawnsettings$spawnerdata.type, blockpos$mutableblockpos, p_47041_)) {
+                                 Mob mob = getMobForSpawn(p_47040_, mobspawnsettings$spawnerdata.type);
 @@ -199,7 +_,7 @@
                                      l1++;
                                      p_47040_.addFreshEntityWithPassengers(mob);
@@ -26,7 +72,57 @@
                                          return;
                                      }
  
-@@ -272,7 +_,7 @@
+@@ -219,10 +_,17 @@
+         if (p_47028_ <= 576.0) {
+             return false;
+         } else {
+-            return p_47025_.getSharedSpawnPos()
+-                    .closerToCenterThan(new Vec3((double)p_47027_.getX() + 0.5, (double)p_47027_.getY(), (double)p_47027_.getZ() + 0.5), 24.0)
+-                ? false
+-                : Objects.equals(new ChunkPos(p_47027_), p_47026_.getPos()) || p_47025_.isNaturalSpawningAllowed(p_47027_);
++            BlockPos blockpos = p_47025_.getSharedSpawnPos();
++            double d0 = (double)blockpos.getX() + 0.5 - ((double)p_47027_.getX() + 0.5);
++            double d1 = (double)blockpos.getY() + 0.5 - (double)p_47027_.getY();
++            double d2 = (double)blockpos.getZ() + 0.5 - ((double)p_47027_.getZ() + 0.5);
++            if (d0 * d0 + d1 * d1 + d2 * d2 < 576.0) {
++                return false;
++            } else {
++                ChunkPos chunkpos = p_47026_.getPos();
++                return p_47027_.getX() >> 4 == chunkpos.x && p_47027_.getZ() >> 4 == chunkpos.z
++                    || p_47025_.isNaturalSpawningAllowed(p_47027_);
++            }
+         }
+     }
+ 
+@@ -235,13 +_,26 @@
+         BlockPos.MutableBlockPos p_220427_,
+         double p_220428_
+     ) {
++        return isValidSpawnPostitionForType(p_220422_, p_220423_, p_220424_, p_220425_, p_220426_, p_220427_, p_220428_, null);
++    }
++
++    private static boolean isValidSpawnPostitionForType(
++        ServerLevel p_220422_,
++        MobCategory p_220423_,
++        StructureManager p_220424_,
++        ChunkGenerator p_220425_,
++        MobSpawnSettings.SpawnerData p_220426_,
++        BlockPos.MutableBlockPos p_220427_,
++        double p_220428_,
++        @Nullable Holder<Biome> p_220429_
++    ) {
+         EntityType<?> entitytype = p_220426_.type;
+         if (entitytype.getCategory() == MobCategory.MISC) {
+             return false;
+         } else if (!entitytype.canSpawnFarFromPlayer()
+             && p_220428_ > (double)(entitytype.getCategory().getDespawnDistance() * entitytype.getCategory().getDespawnDistance())) {
+             return false;
+-        } else if (!entitytype.canSummon() || !canSpawnMobAt(p_220422_, p_220424_, p_220425_, p_220423_, p_220426_, p_220427_)) {
++        } else if (!entitytype.canSummon() || !canSpawnMobAt(p_220422_, p_220424_, p_220425_, p_220423_, p_220426_, p_220427_, p_220429_)) {
+             return false;
+         } else if (!SpawnPlacements.isSpawnPositionOk(entitytype, p_220422_, p_220427_)) {
+             return false;
+@@ -272,16 +_,29 @@
          return p_46994_ > (double)(p_46993_.getType().getCategory().getDespawnDistance() * p_46993_.getType().getCategory().getDespawnDistance())
                  && p_46993_.removeWhenFarAway(p_46994_)
              ? false
@@ -35,6 +131,52 @@
      }
  
      private static Optional<MobSpawnSettings.SpawnerData> getRandomSpawnMobAt(
+         ServerLevel p_220430_, StructureManager p_220431_, ChunkGenerator p_220432_, MobCategory p_220433_, RandomSource p_220434_, BlockPos p_220435_
+     ) {
+-        Holder<Biome> holder = p_220430_.getBiome(p_220435_);
+-        return p_220433_ == MobCategory.WATER_AMBIENT && holder.is(BiomeTags.REDUCED_WATER_AMBIENT_SPAWNS) && p_220434_.nextFloat() < 0.98F
++        return getRandomSpawnMobAt(
++            p_220430_, p_220431_, p_220432_, p_220433_, p_220434_, p_220435_, p_220430_.getBiome(p_220435_)
++        );
++    }
++
++    private static Optional<MobSpawnSettings.SpawnerData> getRandomSpawnMobAt(
++        ServerLevel p_220430_,
++        StructureManager p_220431_,
++        ChunkGenerator p_220432_,
++        MobCategory p_220433_,
++        RandomSource p_220434_,
++        BlockPos p_220435_,
++        Holder<Biome> p_220436_
++    ) {
++        return p_220433_ == MobCategory.WATER_AMBIENT && p_220436_.is(BiomeTags.REDUCED_WATER_AMBIENT_SPAWNS) && p_220434_.nextFloat() < 0.98F
+             ? Optional.empty()
+-            : mobsAt(p_220430_, p_220431_, p_220432_, p_220433_, p_220435_, holder).getRandom(p_220434_);
++            : mobsAt(p_220430_, p_220431_, p_220432_, p_220433_, p_220435_, p_220436_).getRandom(p_220434_);
+     }
+ 
+     private static boolean canSpawnMobAt(
+@@ -292,7 +_,19 @@
+         MobSpawnSettings.SpawnerData p_220441_,
+         BlockPos p_220442_
+     ) {
+-        return mobsAt(p_220437_, p_220438_, p_220439_, p_220440_, p_220442_, null).unwrap().contains(p_220441_);
++        return canSpawnMobAt(p_220437_, p_220438_, p_220439_, p_220440_, p_220441_, p_220442_, null);
++    }
++
++    private static boolean canSpawnMobAt(
++        ServerLevel p_220437_,
++        StructureManager p_220438_,
++        ChunkGenerator p_220439_,
++        MobCategory p_220440_,
++        MobSpawnSettings.SpawnerData p_220441_,
++        BlockPos p_220442_,
++        @Nullable Holder<Biome> p_220443_
++    ) {
++        return mobsAt(p_220437_, p_220438_, p_220439_, p_220440_, p_220442_, p_220443_).unwrap().contains(p_220441_);
+     }
+ 
+     private static WeightedRandomList<MobSpawnSettings.SpawnerData> mobsAt(
 @@ -303,9 +_,14 @@
          BlockPos p_220448_,
          @Nullable Holder<Biome> p_220449_
