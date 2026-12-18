@@ -57,7 +57,7 @@ public final class KarmaUpdateChecker {
         if (!r.available() || r.installerUrl() == null && r.universalUrl() == null) return;
         if (applying) return;
         applying = true;
-        RESULT.set(r.withStatus(Status.DOWNLOADING, "??????????..."));
+        RESULT.set(r.withStatus(Status.DOWNLOADING, "Скачивание..."));
         CompletableFuture.runAsync(() -> {
             try {
                 HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build();
@@ -76,16 +76,16 @@ public final class KarmaUpdateChecker {
                 List<Path> instTargets = findTargets(gameDir, "installer.jar");
                 List<Path> uniTargets = findTargets(gameDir, "universal.jar");
                 if (instTargets.isEmpty() && uniTargets.isEmpty()) {
-                    RESULT.set(r.withStatus(Status.FAILED, "?? ??????? jar ??? ??????"));
+                    RESULT.set(r.withStatus(Status.FAILED, "Не удалось найти jar для замены"));
                     return;
                 }
                 Path patchJson = findPatchJson(gameDir);
                 writeApplyScript(gameDir, instFile, uniFile, instTargets, uniTargets, patchJson, r.latest());
-                RESULT.set(r.withStatus(Status.READY, "??????: ??????????? ????"));
+                RESULT.set(r.withStatus(Status.READY, "Готово: перезапустите игру"));
                 LOGGER.info("Karma update {} downloaded; scheduled apply on exit (installer targets={}, universal targets={})", r.latest(), instTargets.size(), uniTargets.size());
             } catch (Exception e) {
                 LOGGER.warn("Karma update download failed: {}", e.toString());
-                RESULT.set(r.withStatus(Status.FAILED, "?????? ??????????"));
+                RESULT.set(r.withStatus(Status.FAILED, "Ошибка обновления"));
                 applying = false;
             }
         });

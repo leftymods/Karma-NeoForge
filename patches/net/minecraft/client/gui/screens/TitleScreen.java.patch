@@ -47,10 +47,10 @@
 +                this.karmaUpdateButtonAdded = true;
 +                String label;
 +                var st = karmaUpdate.status();
-+                if (st == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.READY) label = "Karma " + karmaUpdate.latest() + " ?????? (??????????)";
-+                else if (st == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.DOWNLOADING) label = "?????????? Karma " + karmaUpdate.latest() + "...";
-+                else if (st == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.FAILED) label = "Karma " + karmaUpdate.latest() + " (??????, ?????)";
-+                else label = "Karma " + karmaUpdate.latest() + " ????????";
++                if (st == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.READY) label = "Karma " + karmaUpdate.latest() + " готово (перезапуск)";
++                else if (st == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.DOWNLOADING) label = "Скачивание Karma " + karmaUpdate.latest() + "...";
++                else if (st == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.FAILED) label = "Karma " + karmaUpdate.latest() + " (ошибка, повторить)";
++                else label = "Karma " + karmaUpdate.latest() + " доступно";
 +                this.addRenderableWidget(Button.builder(Component.literal(label), b -> {
 +                    if (karmaUpdate.status() == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.READY) {
 +                        this.minecraft.stop();
@@ -58,7 +58,7 @@
 +                        net.neoforged.neoforge.client.KarmaUpdateChecker.downloadAndApply(this.minecraft.gameDirectory.toPath());
 +                    }
 +                }).bounds(2, this.height - 30, 170, 20)
-+                        .tooltip(Tooltip.create(Component.literal("?????????? ??????????? ?????????????. ????? ?????????? ?????? ???? ? ??? ??????????? ??? ????????? ???????.")))
++                        .tooltip(Tooltip.create(Component.literal("Обновление загружается автоматически. После скачивания нажмите сюда, и всё установится при следующем запуске.")))
 +                        .build());
 +            }
 +            l += 22; // Move down Options, Quit, Language, and Accessibility buttons to make room for mods button

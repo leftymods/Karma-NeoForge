@@ -11,7 +11,9 @@ plugins {
 
 ext.isPreReleaseVersion = project.minecraft_version.contains('w') || project.minecraft_version.contains('-')
 
-if (isPreReleaseVersion) {
+if (project.hasProperty('karmaVersion')) {
+    project.version = project.property('karmaVersion').toString()
+} else if (isPreReleaseVersion) {
     project.version = "${project.neoforge_snapshot_next_stable}.0-alpha.${project.minecraft_version}.${(new Date()).format('yyyyMMdd.HHmmss', TimeZone.getTimeZone('UTC'))}"
 } else {
     project.version = gradleutils.version.toString()
