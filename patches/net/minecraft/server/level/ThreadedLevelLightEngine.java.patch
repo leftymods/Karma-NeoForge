@@ -112,9 +112,9 @@
 +        }
  
 -            objectlistiterator.remove();
-+        // Removing the processed tasks one by one shifts the rest of the list on every removal.
++        // The second loop scans from index 0, so the first k tasks are the processed ones.
 +        if (k > 0) {
-+            this.lightTasks.removeElements(j, j + k);
++            this.lightTasks.removeElements(0, k);
          }
      }
  
