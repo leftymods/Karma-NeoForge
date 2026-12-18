@@ -1,6 +1,6 @@
 --- a/net/minecraft/client/gui/screens/TitleScreen.java
 +++ b/net/minecraft/client/gui/screens/TitleScreen.java
-@@ -114,11 +_,21 @@
+@@ -114,11 +_,22 @@
          int i = this.font.width(COPYRIGHT_TEXT);
          int j = this.width - i - 2;
          int k = 24;
@@ -15,8 +15,9 @@
 +                    .pos(this.width / 2 - 100, l + 24 * 3).size(200, 20)));
 +            var karmaUpdate = net.neoforged.neoforge.client.KarmaUpdateChecker.result();
 +            if (karmaUpdate.available() && karmaUpdate.url() != null) {
-+                this.addRenderableWidget(Button.builder(Component.literal("Обновление Karma: " + karmaUpdate.latest()), b -> Util.getPlatform().openUri(karmaUpdate.url()))
-+                        .bounds(this.width / 2 - 100, l + 24 * 5, 200, 20)
++                this.addRenderableWidget(Button.builder(Component.literal("Karma " + karmaUpdate.latest() + " доступна"), b -> Util.getPlatform().openUri(karmaUpdate.url()))
++                        .bounds(2, this.height - 30, 140, 20)
++                        .tooltip(Tooltip.create(Component.literal("Открыть страницу обновления")))
 +                        .build());
 +            }
 +            l += 22; // Move down Options, Quit, Language, and Accessibility buttons to make room for mods button
