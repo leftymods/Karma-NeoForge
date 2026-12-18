@@ -5,6 +5,8 @@
 
 package net.neoforged.neoforge.client;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -15,17 +17,26 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipFile;
 import net.neoforged.fml.loading.FMLLoader;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -35,6 +46,7 @@ public final class KarmaUpdateChecker {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String DEFAULT_URL = "https://api.github.com/repos/leftymods/Karma-NeoForge/releases/latest";
     private static final AtomicReference<Result> RESULT = new AtomicReference<>(Result.NONE);
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static volatile boolean started;
     private static volatile boolean applying;
 
@@ -73,16 +85,62 @@ public final class KarmaUpdateChecker {
                     uniFile = updates.resolve(r.universalName());
                     download(client, r.universalUrl(), uniFile);
                 }
-                List<Path> instTargets = findTargets(gameDir, "installer.jar");
-                List<Path> uniTargets = findTargets(gameDir, "universal.jar");
-                if (instTargets.isEmpty() && uniTargets.isEmpty()) {
-                    RESULT.set(r.withStatus(Status.FAILED, "Не удалось найти jar для замены"));
-                    return;
-                }
+                if (instFile == null && uniFile == null) throw new IllegalStateException("no downloaded jar");
+                String currentVer = normalize(currentVersion());
+                String newVer = normalize(r.latest() == null ? "" : r.latest());
+                if (newVer.isEmpty()) throw new IllegalStateException("empty latest version");
                 Path patchJson = findPatchJson(gameDir);
-                writeApplyScript(gameDir, instFile, uniFile, instTargets, uniTargets, patchJson, r.latest());
+                Set<Path> bases = findLibraryBases(gameDir, patchJson, currentVer);
+                List<FileOp> ops = new ArrayList<>();
+                Set<Path> deleteCaches = new LinkedHashSet<>();
+                boolean prepared = false;
+
+                if (!bases.isEmpty()) {
+                    for (Path base : bases) {
+                        Path versionDir = base.resolve("net").resolve("neoforged").resolve("neoforge").resolve(newVer);
+                        Files.createDirectories(versionDir);
+                        if (instFile != null) copy(instFile, versionDir.resolve("neoforge-" + newVer + "-installer.jar"));
+                        if (uniFile != null) copy(uniFile, versionDir.resolve("neoforge-" + newVer + "-universal.jar"));
+                        deleteCaches.add(versionDir.resolve("neoforge-" + newVer + "-client.jar"));
+                    }
+                    prepared = true;
+                }
+
+                if (patchJson != null && !bases.isEmpty()) {
+                    Path instanceRoot = patchJson.toAbsolutePath().normalize().getParent().getParent();
+                    preparePatchJson(patchJson, updates, instFile, uniFile, currentVer, newVer, bases,
+                            r.installerUrl(), r.universalUrl());
+                    ops.add(new FileOp(updates.resolve("patch-net.neoforged.json"), patchJson));
+                    Path mmc = instanceRoot.resolve("mmc-pack.json");
+                    if (Files.isRegularFile(mmc) && prepareMmcPack(mmc, updates, newVer)) {
+                        ops.add(new FileOp(updates.resolve("mmc-pack.json"), mmc));
+                    }
+                    Path cfg = instanceRoot.resolve("instance.cfg");
+                    if (Files.isRegularFile(cfg) && prepareInstanceCfg(cfg, updates, currentVer, newVer)) {
+                        ops.add(new FileOp(updates.resolve("instance.cfg"), cfg));
+                    }
+                }
+
+                if (!prepared) {
+                    List<FileOp> fallback = new ArrayList<>();
+                    for (Path t : findExactTargets(gameDir, currentVer, "-installer.jar")) {
+                        if (instFile != null) fallback.add(new FileOp(instFile, t));
+                    }
+                    for (Path t : findExactTargets(gameDir, currentVer, "-universal.jar")) {
+                        if (uniFile != null) fallback.add(new FileOp(uniFile, t));
+                    }
+                    if (fallback.isEmpty()) {
+                        RESULT.set(r.withStatus(Status.FAILED, "Не удалось найти jar для замены"));
+                        applying = false;
+                        return;
+                    }
+                    ops.addAll(fallback);
+                    prepared = true;
+                }
+
+                writeApplyScript(gameDir, updates, ops, deleteCaches);
                 RESULT.set(r.withStatus(Status.READY, "Готово: перезапустите игру"));
-                LOGGER.info("Karma update {} downloaded; scheduled apply on exit (installer targets={}, universal targets={})", r.latest(), instTargets.size(), uniTargets.size());
+                LOGGER.info("Karma update {} downloaded; prepared apply on exit (roots={}, ops={}, current={})", r.latest(), bases.size(), ops.size(), currentVer);
             } catch (Exception e) {
                 LOGGER.warn("Karma update download failed: {}", e.toString());
                 RESULT.set(r.withStatus(Status.FAILED, "Ошибка обновления"));
@@ -135,41 +193,341 @@ public final class KarmaUpdateChecker {
         }
     }
 
-    private static List<Path> findTargets(Path gameDir, String suffix) {
-        List<Path> out = new ArrayList<>();
-        String v = normalize(currentVersion());
-        List<Path> roots = new ArrayList<>();
-        roots.add(gameDir.resolve("libraries").resolve("net").resolve("neoforged").resolve("neoforge"));
-        Path parent = gameDir.getParent();
-        if (parent != null) {
-            roots.add(parent.resolve("libraries").resolve("net").resolve("neoforged").resolve("neoforge"));
-            roots.add(parent.resolve("custom-libraries").resolve("net").resolve("neoforged").resolve("neoforge"));
-        }
-        Path gdParent = gameDir.toAbsolutePath().normalize().getParent();
-        // common Prism/Halky: gameDir is instance/minecraft, libraries are under launcher root
-        Path cursor = gameDir.toAbsolutePath().normalize();
-        for (int i = 0; i < 4 && cursor != null; i++) {
-            roots.add(cursor.resolve("libraries").resolve("net").resolve("neoforged").resolve("neoforge"));
-            roots.add(cursor.resolve("custom-libraries").resolve("net").resolve("neoforged").resolve("neoforge"));
+    private static Set<Path> findLibraryBases(Path gameDir, @Nullable Path patchJson, String currentVer) {
+        Set<Path> candidates = new LinkedHashSet<>();
+        Path absGame = gameDir.toAbsolutePath().normalize();
+        Path cursor = absGame;
+        for (int i = 0; i < 5 && cursor != null; i++) {
+            candidates.add(cursor.resolve("libraries"));
+            candidates.add(cursor.resolve("custom-libraries"));
             cursor = cursor.getParent();
         }
-        for (Path libs : roots) {
+        if (patchJson != null) {
+            Path instanceRoot = patchJson.toAbsolutePath().normalize().getParent().getParent();
+            candidates.add(instanceRoot.resolve("libraries"));
+            candidates.add(instanceRoot.resolve("custom-libraries"));
             try {
-                if (!Files.isDirectory(libs)) continue;
-                try (var stream = Files.walk(libs, 4)) {
-                    stream.filter(Files::isRegularFile).forEach(p -> {
-                        String name = p.getFileName().toString().toLowerCase(Locale.ROOT);
-                        boolean isJar = name.endsWith(suffix);
-                        boolean versionMatch = v.isEmpty() || p.toString().contains(v);
-                        if (isJar && versionMatch) {
-                            Path n = p.toAbsolutePath().normalize();
-                            if (!out.contains(n)) out.add(n);
-                        }
-                    });
+                JsonObject patch = JsonParser.parseString(Files.readString(patchJson, StandardCharsets.UTF_8)).getAsJsonObject();
+                if (patch.has("mavenFiles") && patch.get("mavenFiles").isJsonArray()) {
+                    for (JsonElement el : patch.getAsJsonArray("mavenFiles")) {
+                        if (!el.isJsonObject()) continue;
+                        JsonObject obj = el.getAsJsonObject();
+                        String name = str(obj, "name");
+                        if (name == null || !name.contains(":neoforge:")) continue;
+                        JsonObject artifact = artifact(obj);
+                        if (artifact != null) addFileUrlBase(candidates, str(artifact, "url"));
+                    }
                 }
             } catch (Exception ignored) {}
         }
+        Set<Path> bases = new LinkedHashSet<>();
+        for (Path base : candidates) {
+            if (!Files.isDirectory(base)) continue;
+            if (currentVer.isEmpty() || Files.isDirectory(base.resolve("net").resolve("neoforged").resolve("neoforge").resolve(currentVer))) {
+                bases.add(base.toAbsolutePath().normalize());
+            }
+        }
+        return bases;
+    }
+
+    private static void addFileUrlBase(Set<Path> out, @Nullable String url) {
+        try {
+            if (url == null || !url.regionMatches(true, 0, "file:", 0, 5)) return;
+            String normalized = Path.of(URI.create(url)).toAbsolutePath().normalize().toString().replace('\\', '/');
+            int idx = normalized.toLowerCase(Locale.ROOT).indexOf("/net/neoforged/neoforge/");
+            if (idx > 0) out.add(Path.of(normalized.substring(0, idx)));
+        } catch (Exception ignored) {}
+    }
+
+    private static List<Path> findExactTargets(Path gameDir, String currentVer, String suffix) {
+        List<Path> out = new ArrayList<>();
+        if (currentVer.isEmpty()) return out;
+        Set<Path> roots = new LinkedHashSet<>();
+        Path cursor = gameDir.toAbsolutePath().normalize();
+        for (int i = 0; i < 5 && cursor != null; i++) {
+            roots.add(cursor.resolve("libraries"));
+            roots.add(cursor.resolve("custom-libraries"));
+            cursor = cursor.getParent();
+        }
+        for (Path root : roots) {
+            Path dir = root.resolve("net").resolve("neoforged").resolve("neoforge").resolve(currentVer);
+            if (!Files.isDirectory(dir)) continue;
+            try (var stream = Files.list(dir)) {
+                stream.filter(Files::isRegularFile).forEach(p -> {
+                    String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
+                    if (n.equals("neoforge-" + currentVer.toLowerCase(Locale.ROOT) + suffix)) {
+                        Path normalized = p.toAbsolutePath().normalize();
+                        if (!out.contains(normalized)) out.add(normalized);
+                    }
+                });
+            } catch (Exception ignored) {}
+        }
         return out;
+    }
+
+    private static void preparePatchJson(Path patchJson, Path updates, @Nullable Path instFile, @Nullable Path uniFile,
+            String currentVer, String newVer, Set<Path> bases,
+            @Nullable String fallbackInstallerUrl, @Nullable String fallbackUniversalUrl) throws Exception {
+        JsonObject patch = JsonParser.parseString(Files.readString(patchJson, StandardCharsets.UTF_8)).getAsJsonObject();
+        JsonObject newVersionJson = readZipJson(instFile, "version.json");
+        JsonObject newProfile = readZipJson(instFile, "install_profile.json");
+        JsonObject oldVersionJson = readOldInstallerJson(bases, currentVer, "version.json");
+        JsonObject oldProfile = readOldInstallerJson(bases, currentVer, "install_profile.json");
+
+        Map<String, JsonElement> oldLibs = libraryMap(patch.get("libraries"));
+        Set<String> oldVersionNames = libraryNames(oldVersionJson == null ? null : oldVersionJson.get("libraries"));
+        Set<String> excludedLibs = new LinkedHashSet<>();
+        for (String oldName : oldVersionNames) {
+            if (!oldLibs.containsKey(oldName)) excludedLibs.add(oldName);
+        }
+        if (oldVersionJson == null) {
+            excludedLibs.addAll(defaultSkippedLibraries());
+        }
+        JsonArray newLibs = new JsonArray();
+        Set<String> addedLibs = new LinkedHashSet<>();
+        for (Map.Entry<String, JsonElement> e : oldLibs.entrySet()) {
+            if (!oldVersionNames.contains(e.getKey())) {
+                newLibs.add(e.getValue().deepCopy());
+                addedLibs.add(e.getKey());
+            }
+        }
+        if (newVersionJson != null && newVersionJson.has("libraries")) {
+            for (JsonElement el : newVersionJson.getAsJsonArray("libraries")) {
+                if (!el.isJsonObject()) continue;
+                String name = str(el.getAsJsonObject(), "name");
+                if (name == null) continue;
+                if (excludedLibs.contains(name) && !oldLibs.containsKey(name)) continue;
+                if (!addedLibs.add(name)) continue;
+                newLibs.add(el.deepCopy());
+            }
+            patch.add("libraries", newLibs);
+        }
+
+        String mca = str(patch, "minecraftArguments");
+        if (mca != null) {
+            if (newVersionJson != null) {
+                Map<String, String> fml = extractFmlArgs(newVersionJson);
+                if (!fml.containsKey("--fml.neoForgeVersion")) fml.put("--fml.neoForgeVersion", newVer);
+                for (Map.Entry<String, String> e : fml.entrySet()) {
+                    mca = replaceFlagValue(mca, e.getKey(), e.getValue());
+                }
+            } else {
+                mca = replaceFlagValue(mca, "--fml.neoForgeVersion", newVer);
+            }
+            patch.addProperty("minecraftArguments", mca);
+        }
+        patch.addProperty("version", newVer);
+        patch.addProperty("releaseTime", Instant.now().toString());
+
+        Map<String, JsonElement> oldMaven = libraryMap(patch.get("mavenFiles"));
+        String oldInstallerUrl = null;
+        String oldUniversalUrl = null;
+        for (Map.Entry<String, JsonElement> e : oldMaven.entrySet()) {
+            String name = e.getKey();
+            if (!e.getValue().isJsonObject()) continue;
+            JsonObject artifact = artifact(e.getValue().getAsJsonObject());
+            if (artifact == null) continue;
+            String url = str(artifact, "url");
+            if (name.startsWith("net.neoforged:neoforge:") && name.endsWith(":installer")) oldInstallerUrl = url;
+            if (name.startsWith("net.neoforged:neoforge:") && name.endsWith(":universal")) oldUniversalUrl = url;
+        }
+        String oldUrlTemplate = oldInstallerUrl != null ? oldInstallerUrl : oldUniversalUrl;
+        Set<String> oldProfileNames = libraryNames(oldProfile == null ? null : oldProfile.get("libraries"));
+        Set<String> excludedMaven = new LinkedHashSet<>();
+        for (String oldName : oldProfileNames) {
+            if (!oldMaven.containsKey(oldName)) excludedMaven.add(oldName);
+        }
+        if (oldProfile == null) {
+            excludedMaven.addAll(defaultSkippedLibraries());
+        }
+
+        JsonArray newMaven = new JsonArray();
+        if (instFile != null) {
+            String path = "net/neoforged/neoforge/" + newVer + "/neoforge-" + newVer + "-installer.jar";
+            JsonObject entry = new JsonObject();
+            entry.addProperty("name", "net.neoforged:neoforge:" + newVer + ":installer");
+            JsonObject downloads = new JsonObject();
+            JsonObject artifact = new JsonObject();
+            artifact.addProperty("path", path);
+            artifact.addProperty("sha1", sha1(instFile));
+            artifact.addProperty("size", Files.size(instFile));
+            String url = replaceNeoForgePath(oldInstallerUrl, oldUrlTemplate, path, fallbackInstallerUrl);
+            if (url != null) artifact.addProperty("url", url);
+            downloads.add("artifact", artifact);
+            entry.add("downloads", downloads);
+            newMaven.add(entry);
+        }
+        if (newProfile != null && newProfile.has("libraries")) {
+            for (JsonElement el : newProfile.getAsJsonArray("libraries")) {
+                if (!el.isJsonObject()) continue;
+                JsonObject entry = el.getAsJsonObject().deepCopy();
+                String name = str(entry, "name");
+                if (name == null) continue;
+                if (excludedMaven.contains(name) && !oldMaven.containsKey(name)) continue;
+                if (name.startsWith("net.neoforged:neoforge:") && name.endsWith(":universal") && uniFile != null) {
+                    JsonObject downloads = entry.has("downloads") && entry.get("downloads").isJsonObject()
+                            ? entry.getAsJsonObject("downloads") : new JsonObject();
+                    JsonObject artifact = downloads.has("artifact") && downloads.get("artifact").isJsonObject()
+                            ? downloads.getAsJsonObject("artifact") : new JsonObject();
+                    String path = "net/neoforged/neoforge/" + newVer + "/neoforge-" + newVer + "-universal.jar";
+                    artifact.addProperty("path", path);
+                    artifact.addProperty("sha1", sha1(uniFile));
+                    artifact.addProperty("size", Files.size(uniFile));
+                    String url = replaceNeoForgePath(oldUniversalUrl, oldUrlTemplate, path, fallbackUniversalUrl);
+                    if (url == null) {
+                        // Keep the URL from the new installer's profile when the old patch had no matching template.
+                        url = str(artifact, "url");
+                    }
+                    if (url != null) artifact.addProperty("url", url);
+                    downloads.add("artifact", artifact);
+                    entry.add("downloads", downloads);
+                }
+                newMaven.add(entry);
+            }
+        }
+        patch.add("mavenFiles", newMaven);
+        Files.writeString(updates.resolve("patch-net.neoforged.json"), GSON.toJson(patch), StandardCharsets.UTF_8);
+    }
+
+    private static boolean prepareMmcPack(Path mmc, Path updates, String newVer) throws Exception {
+        JsonObject pack = JsonParser.parseString(Files.readString(mmc, StandardCharsets.UTF_8)).getAsJsonObject();
+        boolean changed = false;
+        if (pack.has("components") && pack.get("components").isJsonArray()) {
+            for (JsonElement el : pack.getAsJsonArray("components")) {
+                if (!el.isJsonObject()) continue;
+                JsonObject comp = el.getAsJsonObject();
+                if (!"net.neoforged".equals(str(comp, "uid"))) continue;
+                comp.addProperty("version", newVer);
+                if (comp.has("cachedVersion")) comp.addProperty("cachedVersion", newVer);
+                changed = true;
+            }
+        }
+        if (changed) Files.writeString(updates.resolve("mmc-pack.json"), GSON.toJson(pack), StandardCharsets.UTF_8);
+        return changed;
+    }
+
+    private static boolean prepareInstanceCfg(Path cfg, Path updates, String oldVer, String newVer) throws Exception {
+        if (oldVer.isEmpty() || oldVer.equals(newVer)) return false;
+        String text = Files.readString(cfg, StandardCharsets.UTF_8);
+        String updated = text
+                .replace("neoforge/" + oldVer + "/neoforge-" + oldVer + "-", "neoforge/" + newVer + "/neoforge-" + newVer + "-")
+                .replace("neoforge\\" + oldVer + "\\neoforge-" + oldVer + "-", "neoforge\\" + newVer + "\\neoforge-" + newVer + "-");
+        if (updated.equals(text)) return false;
+        Files.writeString(updates.resolve("instance.cfg"), updated, StandardCharsets.UTF_8);
+        return true;
+    }
+
+    private static Map<String, JsonElement> libraryMap(@Nullable JsonElement libraries) {
+        Map<String, JsonElement> out = new LinkedHashMap<>();
+        if (libraries == null || !libraries.isJsonArray()) return out;
+        for (JsonElement el : libraries.getAsJsonArray()) {
+            if (!el.isJsonObject()) continue;
+            String name = str(el.getAsJsonObject(), "name");
+            if (name != null) out.put(name, el);
+        }
+        return out;
+    }
+
+    private static Set<String> libraryNames(@Nullable JsonElement libraries) {
+        return libraryMap(libraries).keySet();
+    }
+
+    private static Set<String> defaultSkippedLibraries() {
+        return Set.of(
+                "org.apache.logging.log4j:log4j-api:2.22.1",
+                "org.apache.logging.log4j:log4j-core:2.22.1",
+                "org.apache.logging.log4j:log4j-slf4j2-impl:2.22.1");
+    }
+
+    @Nullable
+    private static JsonObject artifact(JsonObject library) {
+        if (!library.has("downloads") || !library.get("downloads").isJsonObject()) return null;
+        JsonObject downloads = library.getAsJsonObject("downloads");
+        if (!downloads.has("artifact") || !downloads.get("artifact").isJsonObject()) return null;
+        return downloads.getAsJsonObject("artifact");
+    }
+
+    @Nullable
+    private static JsonObject readOldInstallerJson(Set<Path> bases, String currentVer, String entry) {
+        if (currentVer.isEmpty()) return null;
+        for (Path base : bases) {
+            Path jar = base.resolve("net").resolve("neoforged").resolve("neoforge").resolve(currentVer)
+                    .resolve("neoforge-" + currentVer + "-installer.jar");
+            JsonObject json = readZipJson(jar, entry);
+            if (json != null) return json;
+        }
+        return null;
+    }
+
+    @Nullable
+    private static JsonObject readZipJson(@Nullable Path jar, String entry) {
+        if (jar == null || !Files.isRegularFile(jar)) return null;
+        try (ZipFile zip = new ZipFile(jar.toFile())) {
+            var zipEntry = zip.getEntry(entry);
+            if (zipEntry == null) return null;
+            try (InputStream in = zip.getInputStream(zipEntry)) {
+                return JsonParser.parseString(new String(in.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
+            }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Map<String, String> extractFmlArgs(JsonObject versionJson) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (!versionJson.has("arguments") || !versionJson.get("arguments").isJsonObject()) return out;
+        JsonObject args = versionJson.getAsJsonObject("arguments");
+        if (!args.has("game") || !args.get("game").isJsonArray()) return out;
+        JsonArray game = args.getAsJsonArray("game");
+        for (int i = 0; i + 1 < game.size(); i++) {
+            JsonElement flag = game.get(i);
+            JsonElement value = game.get(i + 1);
+            if (!flag.isJsonPrimitive() || !value.isJsonPrimitive()) continue;
+            String f = flag.getAsString();
+            if (f.startsWith("--fml.")) out.put(f, value.getAsString());
+        }
+        return out;
+    }
+
+    private static String replaceFlagValue(String args, String flag, String value) {
+        Pattern p = Pattern.compile("(" + Pattern.quote(flag) + "\\s+)\\S+");
+        Matcher m = p.matcher(args);
+        if (m.find()) {
+            return m.replaceFirst(Matcher.quoteReplacement(m.group(1) + value));
+        }
+        return args;
+    }
+
+    @Nullable
+    private static String replaceNeoForgePath(@Nullable String oldUrl, @Nullable String oldTemplate, String newPath,
+            @Nullable String fallbackUrl) {
+        String url = replaceNeoForgePath(oldUrl, newPath);
+        if (url == null) url = replaceNeoForgePath(oldTemplate, newPath);
+        return url != null ? url : fallbackUrl;
+    }
+
+    @Nullable
+    private static String replaceNeoForgePath(@Nullable String oldUrl, String newPath) {
+        if (oldUrl == null) return null;
+        int idx = oldUrl.toLowerCase(Locale.ROOT).indexOf("/net/neoforged/neoforge/");
+        if (idx <= 0) return null;
+        return oldUrl.substring(0, idx + 1) + newPath;
+    }
+
+    private static String sha1(Path file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-1");
+        try (InputStream in = Files.newInputStream(file)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) digest.update(buf, 0, n);
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static void copy(Path source, Path target) throws Exception {
+        Path parent = target.getParent();
+        if (parent != null) Files.createDirectories(parent);
+        Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
     }
 
     @Nullable
@@ -178,73 +536,53 @@ public final class KarmaUpdateChecker {
         for (int i = 0; i < 5 && cursor != null; i++) {
             Path p = cursor.resolve("patches").resolve("net.neoforged.json");
             if (Files.isRegularFile(p)) return p;
-            // instance root case: gameDir is .../instances/<id>/minecraft
-            Path p2 = cursor.resolve("minecraft").resolve("..").normalize().resolve("patches").resolve("net.neoforged.json");
-            if (Files.isRegularFile(p2)) return p2;
             cursor = cursor.getParent();
         }
         return null;
     }
 
-    private static void writeApplyScript(Path gameDir, @Nullable Path instFile, @Nullable Path uniFile,
-            List<Path> instTargets, List<Path> uniTargets, @Nullable Path patchJson, @Nullable String latestTag) throws Exception {
+    private static void writeApplyScript(Path gameDir, Path updates, List<FileOp> ops, Set<Path> deleteCaches) throws Exception {
         boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
-        String newVer = normalize(latestTag == null ? "" : latestTag);
         if (windows) {
-            Path ps1 = gameDir.resolve("apply-karma-update.ps1");
+            Path ps1 = updates.resolve("apply-karma-update.ps1");
             StringBuilder sb = new StringBuilder();
             sb.append("$ErrorActionPreference='Stop'\n");
             sb.append("$pidToWait=").append(ProcessHandle.current().pid()).append("\n");
             sb.append("try { Wait-Process -Id $pidToWait -ErrorAction SilentlyContinue } catch {}\n");
             sb.append("Start-Sleep -Milliseconds 500\n");
-            if (instFile != null) {
-                sb.append("$inst='").append(esc(instFile.toAbsolutePath().toString())).append("'\n");
-                for (Path t : instTargets) sb.append("Copy-Item -LiteralPath $inst -Destination '").append(esc(t.toString())).append("' -Force\n");
+            for (FileOp op : ops) {
+                sb.append("Copy-Item -LiteralPath '").append(esc(op.source.toAbsolutePath().toString())).append("' -Destination '")
+                        .append(esc(op.target.toAbsolutePath().toString())).append("' -Force\n");
             }
-            if (uniFile != null) {
-                sb.append("$uni='").append(esc(uniFile.toAbsolutePath().toString())).append("'\n");
-                for (Path t : uniTargets) sb.append("Copy-Item -LiteralPath $uni -Destination '").append(esc(t.toString())).append("' -Force\n");
+            for (Path cache : deleteCaches) {
+                sb.append("if(Test-Path -LiteralPath '").append(esc(cache.toAbsolutePath().toString())).append("'){ Remove-Item -LiteralPath '")
+                        .append(esc(cache.toAbsolutePath().toString())).append("' -Force -ErrorAction SilentlyContinue }\n");
             }
-            if (patchJson != null) {
-                sb.append("$patch='").append(esc(patchJson.toAbsolutePath().toString())).append("'\n");
-                sb.append("if (Test-Path -LiteralPath $patch) {\n");
-                sb.append("  try {\n");
-                sb.append("    $j = Get-Content -LiteralPath $patch -Raw | ConvertFrom-Json\n");
-                sb.append("    foreach($mf in $j.mavenFiles){\n");
-                sb.append("      if($mf.downloads -and $mf.downloads.artifact){\n");
-                sb.append("        $a=$mf.downloads.artifact; $src=$null\n");
-                sb.append("        if($mf.name -like '*:neoforge:*:installer' -and $inst -and (Test-Path -LiteralPath $inst)){ $src=$inst }\n");
-                sb.append("        if($mf.name -like '*:neoforge:*:universal' -and $uni -and (Test-Path -LiteralPath $uni)){ $src=$uni }\n");
-                sb.append("        if($src){ $b=[IO.File]::ReadAllBytes($src); $a.sha1=([System.Security.Cryptography.SHA1]::Create().ComputeHash($b) | ForEach-Object { $_.ToString('x2') }) -join ''; $a.size=$b.Length }\n");
-                sb.append("      }\n");
-                sb.append("    }\n");
-                sb.append("    $j | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $patch -Encoding UTF8\n");
-                sb.append("  } catch {}\n");
-                sb.append("}\n");
-            }
-            sb.append("# remove stale patched client cache so installer repatches\n");
-            sb.append("$roots = @($env:APPDATA + '\\HalkyLauncher\\libraries\\net\\neoforged\\neoforge', $env:APPDATA + '\\PrismLauncher\\libraries\\net\\neoforged\\neoforge')\n");
-            sb.append("foreach($r in $roots){ if(Test-Path -LiteralPath $r){ Get-ChildItem -LiteralPath $r -Recurse -Filter '*-client.jar' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue } }\n");
             sb.append("Write-Host 'Karma update applied.'\n");
-            Files.writeString(ps1, sb.toString());
-            Path cmd = gameDir.resolve("apply-karma-update.cmd");
-            Files.writeString(cmd, "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0apply-karma-update.ps1\"\r\n");
-            new ProcessBuilder("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1.toAbsolutePath().toString())
+            Files.writeString(ps1, sb.toString(), StandardCharsets.UTF_8);
+            Path cmd = updates.resolve("apply-karma-update.cmd");
+            Files.writeString(cmd, "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0apply-karma-update.ps1\"\r\n", StandardCharsets.UTF_8);
+            new ProcessBuilder("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", ps1.toAbsolutePath().toString())
                     .directory(gameDir.toFile())
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .redirectError(ProcessBuilder.Redirect.DISCARD)
                     .start();
         } else {
-            Path sh = gameDir.resolve("apply-karma-update.sh");
+            Path sh = updates.resolve("apply-karma-update.sh");
             StringBuilder bash = new StringBuilder();
             bash.append("#!/usr/bin/env sh\nset -eu\n");
             bash.append("PID=").append(ProcessHandle.current().pid()).append("\n");
             bash.append("while kill -0 \"$PID\" 2>/dev/null; do sleep 1; done\n");
             bash.append("sleep 1\n");
-            if (instFile != null) for (Path t : instTargets) bash.append("cp -f '").append(escSh(instFile.toAbsolutePath().toString())).append("' '").append(escSh(t.toString())).append("'\n");
-            if (uniFile != null) for (Path t : uniTargets) bash.append("cp -f '").append(escSh(uniFile.toAbsolutePath().toString())).append("' '").append(escSh(t.toString())).append("'\n");
+            for (FileOp op : ops) {
+                bash.append("cp -f '").append(escSh(op.source.toAbsolutePath().toString())).append("' '")
+                        .append(escSh(op.target.toAbsolutePath().toString())).append("'\n");
+            }
+            for (Path cache : deleteCaches) {
+                bash.append("rm -f '").append(escSh(cache.toAbsolutePath().toString())).append("'\n");
+            }
             bash.append("echo 'Karma update applied.'\n");
-            Files.writeString(sh, bash.toString());
+            Files.writeString(sh, bash.toString(), StandardCharsets.UTF_8);
             try { sh.toFile().setExecutable(true); } catch (Throwable ignored) {}
             new ProcessBuilder("sh", sh.toAbsolutePath().toString())
                     .directory(gameDir.toFile())
@@ -323,6 +661,8 @@ public final class KarmaUpdateChecker {
         System.arraycopy(out, 0, trimmed, 0, n);
         return trimmed;
     }
+
+    private record FileOp(Path source, Path target) {}
 
     public enum Status { NONE, AVAILABLE, DOWNLOADING, READY, FAILED }
 
