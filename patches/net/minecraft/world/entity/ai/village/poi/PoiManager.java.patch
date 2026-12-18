@@ -1,0 +1,128 @@
+--- a/net/minecraft/world/entity/ai/village/poi/PoiManager.java
++++ b/net/minecraft/world/entity/ai/village/poi/PoiManager.java
+@@ -8,7 +_,8 @@
+ import it.unimi.dsi.fastutil.longs.LongSet;
+ import java.nio.file.Path;
+ import java.util.Comparator;
+-import java.util.List;
++import java.util.Iterator;
++import java.util.Objects;
+ import java.util.Optional;
+ import java.util.function.BiConsumer;
+ import java.util.function.BiPredicate;
+@@ -96,10 +_,9 @@
+     @VisibleForDebug
+     public Stream<PoiRecord> getInChunk(Predicate<Holder<PoiType>> p_27118_, ChunkPos p_27119_, PoiManager.Occupancy p_27120_) {
+         return IntStream.range(this.levelHeightAccessor.getMinSection(), this.levelHeightAccessor.getMaxSection())
+-            .boxed()
+-            .map(p_217886_ -> this.getOrLoad(SectionPos.of(p_27119_, p_217886_).asLong()))
+-            .filter(Optional::isPresent)
+-            .flatMap(p_217942_ -> p_217942_.get().getRecords(p_27118_, p_27120_));
++            .mapToObj(p_217886_ -> this.getOrLoad(SectionPos.asLong(p_27119_.x, p_217886_, p_27119_.z)).orElse(null))
++            .filter(Objects::nonNull)
++            .flatMap(p_217942_ -> p_217942_.getRecords(p_27118_, p_27120_));
+     }
+ 
+     public Stream<BlockPos> findAll(
+@@ -130,26 +_,71 @@
+     }
+ 
+     public Optional<BlockPos> findClosest(Predicate<Holder<PoiType>> p_27193_, BlockPos p_27194_, int p_27195_, PoiManager.Occupancy p_27196_) {
+-        return this.getInRange(p_27193_, p_27194_, p_27195_, p_27196_)
+-            .map(PoiRecord::getPos)
+-            .min(Comparator.comparingDouble(p_217977_ -> p_217977_.distSqr(p_27194_)));
++        return Optional.ofNullable(this.findClosestRecord(p_27193_, p_27194_, p_27195_, p_27196_, null)).map(PoiRecord::getPos);
+     }
+ 
+     public Optional<Pair<Holder<PoiType>, BlockPos>> findClosestWithType(
+         Predicate<Holder<PoiType>> p_218003_, BlockPos p_218004_, int p_218005_, PoiManager.Occupancy p_218006_
+     ) {
+-        return this.getInRange(p_218003_, p_218004_, p_218005_, p_218006_)
+-            .min(Comparator.comparingDouble(p_217909_ -> p_217909_.getPos().distSqr(p_218004_)))
++        return Optional.ofNullable(this.findClosestRecord(p_218003_, p_218004_, p_218005_, p_218006_, null))
+             .map(p_217959_ -> Pair.of(p_217959_.getPoiType(), p_217959_.getPos()));
+     }
+ 
+     public Optional<BlockPos> findClosest(
+         Predicate<Holder<PoiType>> p_148659_, Predicate<BlockPos> p_148660_, BlockPos p_148661_, int p_148662_, PoiManager.Occupancy p_148663_
+     ) {
+-        return this.getInRange(p_148659_, p_148661_, p_148662_, p_148663_)
+-            .map(PoiRecord::getPos)
+-            .filter(p_148660_)
+-            .min(Comparator.comparingDouble(p_217918_ -> p_217918_.distSqr(p_148661_)));
++        return Optional.ofNullable(this.findClosestRecord(p_148659_, p_148661_, p_148662_, p_148663_, p_148660_)).map(PoiRecord::getPos);
++    }
++
++    private PoiRecord findClosestRecord(
++        Predicate<Holder<PoiType>> p_27193_, BlockPos p_27194_, int p_27195_, PoiManager.Occupancy p_27196_, Predicate<BlockPos> p_27197_
++    ) {
++        int i = Math.floorDiv(p_27195_, 16) + 1;
++        int j = SectionPos.blockToSectionCoord(p_27194_.getX());
++        int k = SectionPos.blockToSectionCoord(p_27194_.getZ());
++        int l = this.levelHeightAccessor.getMinSection();
++        int i1 = this.levelHeightAccessor.getMaxSection();
++        double d0 = (double)p_27195_ * (double)p_27195_;
++        double d1 = Double.MAX_VALUE;
++        PoiRecord poirecord = null;
++
++        for (int j1 = j - i; j1 <= j + i; j1++) {
++            for (int k1 = k - i; k1 <= k + i; k1++) {
++                for (int l1 = l; l1 < i1; l1++) {
++                    double d2 = sectionDistanceSqr(j1, l1, k1, p_27194_);
++                    if (d2 <= d0 && (poirecord == null || d2 <= d1)) {
++                        PoiSection poisection = this.getOrLoad(SectionPos.asLong(j1, l1, k1)).orElse(null);
++                        if (poisection != null) {
++                            Iterator<PoiRecord> iterator = poisection.getRecords(p_27193_, p_27196_).iterator();
++
++                            while (iterator.hasNext()) {
++                                PoiRecord poirecord1 = iterator.next();
++                                BlockPos blockpos = poirecord1.getPos();
++                                if (p_27197_ == null || p_27197_.test(blockpos)) {
++                                    double d3 = blockpos.distSqr(p_27194_);
++                                    if (d3 <= d0 && d3 < d1) {
++                                        d1 = d3;
++                                        poirecord = poirecord1;
++                                    }
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        }
++
++        return poirecord;
++    }
++
++    private static double sectionDistanceSqr(int p_27202_, int p_27203_, int p_27204_, BlockPos p_27205_) {
++        int i = SectionPos.sectionToBlockCoord(p_27202_);
++        int j = SectionPos.sectionToBlockCoord(p_27203_);
++        int k = SectionPos.sectionToBlockCoord(p_27204_);
++        double d0 = Math.max(0.0, Math.max((double)i - p_27205_.getX(), (double)p_27205_.getX() - (i + 15)));
++        double d1 = Math.max(0.0, Math.max((double)j - p_27205_.getY(), (double)p_27205_.getY() - (j + 15)));
++        double d2 = Math.max(0.0, Math.max((double)k - p_27205_.getZ(), (double)p_27205_.getZ() - (k + 15)));
++        return d0 * d0 + d1 * d1 + d2 * d2;
+     }
+ 
+     public Optional<BlockPos> take(Predicate<Holder<PoiType>> p_217947_, BiPredicate<Holder<PoiType>, BlockPos> p_217948_, BlockPos p_217949_, int p_217950_) {
+@@ -170,8 +_,18 @@
+         int p_217956_,
+         RandomSource p_217957_
+     ) {
+-        List<PoiRecord> list = Util.toShuffledList(this.getInRange(p_217952_, p_217955_, p_217956_, p_217954_), p_217957_);
+-        return list.stream().filter(p_217945_ -> p_217953_.test(p_217945_.getPos())).findFirst().map(PoiRecord::getPos);
++        Iterator<PoiRecord> iterator = this.getInRange(p_217952_, p_217955_, p_217956_, p_217954_).iterator();
++        PoiRecord poirecord = null;
++        int i = 0;
++
++        while (iterator.hasNext()) {
++            PoiRecord poirecord1 = iterator.next();
++            if (p_217953_.test(poirecord1.getPos()) && p_217957_.nextInt(++i) == 0) {
++                poirecord = poirecord1;
++            }
++        }
++
++        return Optional.ofNullable(poirecord).map(PoiRecord::getPos);
+     }
+ 
+     public boolean release(BlockPos p_27155_) {

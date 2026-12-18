@@ -1,0 +1,31 @@
+--- a/net/minecraft/server/level/ThreadedLevelLightEngine.java
++++ b/net/minecraft/server/level/ThreadedLevelLightEngine.java
+@@ -192,7 +_,7 @@
+     }
+ 
+     private void runUpdate() {
+-        int i = Math.min(this.lightTasks.size(), 1000);
++        int i = Math.min(this.lightTasks.size(), this.taskPerBatch);
+         ObjectListIterator<Pair<ThreadedLevelLightEngine.TaskType, Runnable>> objectlistiterator = this.lightTasks.iterator();
+ 
+         int j;
+@@ -206,13 +_,17 @@
+         objectlistiterator.back(j);
+         super.runLightUpdates();
+ 
+-        for (int k = 0; objectlistiterator.hasNext() && k < i; k++) {
++        int k;
++        for (k = 0; objectlistiterator.hasNext() && k < i; k++) {
+             Pair<ThreadedLevelLightEngine.TaskType, Runnable> pair1 = objectlistiterator.next();
+             if (pair1.getFirst() == ThreadedLevelLightEngine.TaskType.POST_UPDATE) {
+                 pair1.getSecond().run();
+             }
++        }
+ 
+-            objectlistiterator.remove();
++        // Removing the processed tasks one by one shifts the rest of the list on every removal.
++        if (k > 0) {
++            this.lightTasks.removeElements(j, j + k);
+         }
+     }
+ 
