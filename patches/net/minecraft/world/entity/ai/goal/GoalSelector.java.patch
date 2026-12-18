@@ -1,0 +1,93 @@
+--- a/net/minecraft/world/entity/ai/goal/GoalSelector.java
++++ b/net/minecraft/world/entity/ai/goal/GoalSelector.java
+@@ -12,6 +_,7 @@
+ import net.minecraft.util.profiling.ProfilerFiller;
+ 
+ public class GoalSelector {
++    private static final Goal.Flag[] FLAGS = Goal.Flag.values();
+     private static final WrappedGoal NO_GOAL = new WrappedGoal(Integer.MAX_VALUE, new Goal() {
+         @Override
+         public boolean canUse() {
+@@ -52,8 +_,14 @@
+     }
+ 
+     private static boolean goalContainsAnyFlags(WrappedGoal p_186076_, EnumSet<Goal.Flag> p_186077_) {
+-        for (Goal.Flag goal$flag : p_186076_.getFlags()) {
+-            if (p_186077_.contains(goal$flag)) {
++        if (p_186077_.isEmpty()) {
++            return false;
++        }
++
++        EnumSet<Goal.Flag> flags = p_186076_.getFlags();
++        for (int i = 0; i < FLAGS.length; i++) {
++            Goal.Flag flag = FLAGS[i];
++            if (flags.contains(flag) && p_186077_.contains(flag)) {
+                 return true;
+             }
+         }
+@@ -61,10 +_,29 @@
+         return false;
+     }
+ 
++    private static int flagMask(EnumSet<Goal.Flag> p_Flags) {
++        int mask = 0;
++        for (int i = 0; i < FLAGS.length; i++) {
++            if (p_Flags.contains(FLAGS[i])) {
++                mask |= 1 << i;
++            }
++        }
++
++        return mask;
++    }
++
+     private static boolean goalCanBeReplacedForAllFlags(WrappedGoal p_186079_, Map<Goal.Flag, WrappedGoal> p_186080_) {
+-        for (Goal.Flag goal$flag : p_186079_.getFlags()) {
+-            if (!p_186080_.getOrDefault(goal$flag, NO_GOAL).canBeReplacedBy(p_186079_)) {
+-                return false;
++        int mask = flagMask(p_186079_.getFlags());
++        for (int i = 0; mask != 0; i++, mask >>>= 1) {
++            if ((mask & 1) != 0) {
++                WrappedGoal locked = p_186080_.get(FLAGS[i]);
++                if (locked == null) {
++                    locked = NO_GOAL;
++                }
++
++                if (!locked.canBeReplacedBy(p_186079_)) {
++                    return false;
++                }
+             }
+         }
+ 
+@@ -81,7 +_,12 @@
+             }
+         }
+ 
+-        this.lockedFlags.entrySet().removeIf(p_316007_ -> !p_316007_.getValue().isRunning());
++        for (int i = 0; i < FLAGS.length; i++) {
++            WrappedGoal locked = this.lockedFlags.get(FLAGS[i]);
++            if (locked != null && !locked.isRunning()) {
++                this.lockedFlags.remove(FLAGS[i]);
++            }
++        }
+         profilerfiller.pop();
+         profilerfiller.push("goalUpdate");
+ 
+@@ -90,10 +_,14 @@
+                 && !goalContainsAnyFlags(wrappedgoal2, this.disabledFlags)
+                 && goalCanBeReplacedForAllFlags(wrappedgoal2, this.lockedFlags)
+                 && wrappedgoal2.canUse()) {
+-                for (Goal.Flag goal$flag : wrappedgoal2.getFlags()) {
+-                    WrappedGoal wrappedgoal1 = this.lockedFlags.getOrDefault(goal$flag, NO_GOAL);
+-                    wrappedgoal1.stop();
+-                    this.lockedFlags.put(goal$flag, wrappedgoal2);
++                EnumSet<Goal.Flag> goalflags = wrappedgoal2.getFlags();
++                for (int i = 0; i < FLAGS.length; i++) {
++                    Goal.Flag goal$flag = FLAGS[i];
++                    if (goalflags.contains(goal$flag)) {
++                        WrappedGoal wrappedgoal1 = this.lockedFlags.getOrDefault(goal$flag, NO_GOAL);
++                        wrappedgoal1.stop();
++                        this.lockedFlags.put(goal$flag, wrappedgoal2);
++                    }
+                 }
+ 
+                 wrappedgoal2.start();
