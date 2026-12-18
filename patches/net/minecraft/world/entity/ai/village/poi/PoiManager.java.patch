@@ -126,3 +126,35 @@
      }
  
      public boolean release(BlockPos p_27155_) {
+@@ -258,14 +_,23 @@
+     }
+ 
+     public void ensureLoadedAndValid(LevelReader p_27057_, BlockPos p_27058_, int p_27059_) {
+-        SectionPos.aroundChunk(
+-                new ChunkPos(p_27058_), Math.floorDiv(p_27059_, 16), this.levelHeightAccessor.getMinSection(), this.levelHeightAccessor.getMaxSection()
+-            )
+-            .map(p_217979_ -> Pair.of(p_217979_, this.getOrLoad(p_217979_.asLong())))
+-            .filter(p_217963_ -> !p_217963_.getSecond().map(PoiSection::isValid).orElse(false))
+-            .map(p_217891_ -> p_217891_.getFirst().chunk())
+-            .filter(p_217961_ -> this.loadedChunks.add(p_217961_.toLong()))
+-            .forEach(p_330057_ -> p_27057_.getChunk(p_330057_.x, p_330057_.z, ChunkStatus.EMPTY));
++        ChunkPos chunkpos = new ChunkPos(p_27058_);
++        int i = Math.floorDiv(p_27059_, 16);
++        int j = this.levelHeightAccessor.getMinSection();
++        int k = this.levelHeightAccessor.getMaxSection();
++
++        for (int l = chunkpos.x - i; l <= chunkpos.x + i; l++) {
++            for (int i1 = chunkpos.z - i; i1 <= chunkpos.z + i; i1++) {
++                long j1 = ChunkPos.asLong(l, i1);
++
++                for (int k1 = j; k1 < k; k1++) {
++                    PoiSection poisection = this.getOrLoad(SectionPos.asLong(l, k1, i1)).orElse(null);
++                    if ((poisection == null || !poisection.isValid()) && this.loadedChunks.add(j1)) {
++                        p_27057_.getChunk(l, i1, ChunkStatus.EMPTY);
++                    }
++                }
++            }
++        }
+     }
+ 
+     final class DistanceTracker extends SectionTracker {

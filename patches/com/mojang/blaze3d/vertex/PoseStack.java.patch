@@ -1,0 +1,19 @@
+--- a/com/mojang/blaze3d/vertex/PoseStack.java
++++ b/com/mojang/blaze3d/vertex/PoseStack.java
+@@ -19,6 +_,7 @@
+         Matrix3f matrix3f = new Matrix3f();
+         p_85848_.add(new PoseStack.Pose(matrix4f, matrix3f));
+     });
++    private final Matrix3f normalScratch = new Matrix3f();
+ 
+     public void translate(double p_85838_, double p_85839_, double p_85840_) {
+         this.translate((float)p_85838_, (float)p_85839_, (float)p_85840_);
+@@ -82,7 +_,7 @@
+         posestack$pose.pose.mul(p_324519_);
+         if (!MatrixUtil.isPureTranslation(p_324519_)) {
+             if (MatrixUtil.isOrthonormal(p_324519_)) {
+-                posestack$pose.normal.mul(new Matrix3f(p_324519_));
++                posestack$pose.normal.mul(this.normalScratch.set(p_324519_));
+             } else {
+                 posestack$pose.computeNormalMatrix();
+             }

@@ -14,18 +14,34 @@ Karma NeoForge 1.21.1 fork. This file covers every change made since the first K
   (`SectionPos.asLong(...)`) and folds the `Optional` pipeline into the section stream.
 - `getRandom(...)` uses reservoir sampling over matching records instead of copying every record
   into a list and shuffling it. The distribution over matching records is the same.
+- `ensureLoadedAndValid(...)` is a plain loop instead of a stream of `Pair`/`SectionPos` objects;
+  each chunk is still requested from the chunk source at most once.
 - Public API is unchanged.
 
 ### Light task processing (`ThreadedLevelLightEngine`)
 - Processed tasks are removed from the task list with one bulk `removeElements(...)` instead of
   `iterator.remove()` per task (which shifted the tail on every removal).
 - `runUpdate()` uses the existing `taskPerBatch` field instead of a hard-coded `1000`.
+- Light task names (used only in profiler/crash output) are only built when
+  `-Dkarma.lightTaskNames=true` is set, avoiding per-task lambda and `NamedRunnable` allocations.
+- Public API is unchanged.
+
+### Client render-thread allocations
+- `PoseStack.mulPose(Matrix4f)` reuses a scratch `Matrix3f` instead of allocating a new matrix for
+  every orthonormal transform.
+- `SectionOcclusionGraph` advanced-culling raycast works on primitive doubles and a reusable
+  `MutableBlockPos` instead of allocating `Vec3`/`BlockPos` per step; a duplicated
+  `sourceDirections` OR in `Node.addSourceDirection` was fixed.
+- `ViewArea.repositionCamera(...)` hoists all loop invariants out of the vertical loop.
 - Public API is unchanged.
 
 ### Work in progress (working tree)
-- `GoalSelector`: flag bitmasks instead of `EnumSet` iteration.
-- `EntitySectionStorage`: narrowed section-id range iteration.
-- `HopperBlockEntity` / `ZeroBitStorage`: working-tree edits pending review.
+- `GoalSelector`: flag bitmasks instead of `EnumSet` iteration (compiled, tests pass).
+- `EntitySectionStorage`: merged section-id range (compiled, tests pass; `SectionPos.asLong`
+  ordering is monotonic across the x sign boundary).
+- `HopperBlockEntity` / `ZeroBitStorage`: working-tree edits kept as-is. The hopper direct-move
+  helper was left out (it duplicates vanilla logic for a dubious lambda-allocation win); the
+  `ZeroBitStorage` shared instances stay and the `Validate` rewrite stays dropped.
 
 ## 2026-12-16
 

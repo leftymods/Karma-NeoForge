@@ -1,0 +1,43 @@
+--- a/net/minecraft/client/renderer/ViewArea.java
++++ b/net/minecraft/client/renderer/ViewArea.java
+@@ -74,23 +_,24 @@
+     public void repositionCamera(double p_110851_, double p_110852_) {
+         int i = Mth.ceil(p_110851_);
+         int j = Mth.ceil(p_110852_);
+-
+-        for (int k = 0; k < this.sectionGridSizeX; k++) {
+-            int l = this.sectionGridSizeX * 16;
+-            int i1 = i - 8 - l / 2;
+-            int j1 = i1 + Math.floorMod(k * 16 - i1, l);
+-
+-            for (int k1 = 0; k1 < this.sectionGridSizeZ; k1++) {
+-                int l1 = this.sectionGridSizeZ * 16;
+-                int i2 = j - 8 - l1 / 2;
+-                int j2 = i2 + Math.floorMod(k1 * 16 - i2, l1);
+-
+-                for (int k2 = 0; k2 < this.sectionGridSizeY; k2++) {
+-                    int l2 = this.level.getMinBuildHeight() + k2 * 16;
+-                    SectionRenderDispatcher.RenderSection sectionrenderdispatcher$rendersection = this.sections[this.getSectionIndex(k, k2, k1)];
++        int k = this.sectionGridSizeX * 16;
++        int l = i - 8 - k / 2;
++        int i1 = this.sectionGridSizeZ * 16;
++        int j1 = j - 8 - i1 / 2;
++        int k1 = this.level.getMinBuildHeight();
++
++        for (int l1 = 0; l1 < this.sectionGridSizeX; l1++) {
++            int i2 = l + Math.floorMod(l1 * 16 - l, k);
++
++            for (int j2 = 0; j2 < this.sectionGridSizeZ; j2++) {
++                int k2 = j1 + Math.floorMod(j2 * 16 - j1, i1);
++
++                for (int l2 = 0; l2 < this.sectionGridSizeY; l2++) {
++                    int i3 = k1 + l2 * 16;
++                    SectionRenderDispatcher.RenderSection sectionrenderdispatcher$rendersection = this.sections[this.getSectionIndex(l1, l2, j2)];
+                     BlockPos blockpos = sectionrenderdispatcher$rendersection.getOrigin();
+-                    if (j1 != blockpos.getX() || l2 != blockpos.getY() || j2 != blockpos.getZ()) {
+-                        sectionrenderdispatcher$rendersection.setOrigin(j1, l2, j2);
++                    if (i2 != blockpos.getX() || i3 != blockpos.getY() || k2 != blockpos.getZ()) {
++                        sectionrenderdispatcher$rendersection.setOrigin(i2, i3, k2);
+                     }
+                 }
+             }

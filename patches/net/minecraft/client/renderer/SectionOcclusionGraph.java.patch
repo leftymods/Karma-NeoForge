@@ -1,0 +1,71 @@
+--- a/net/minecraft/client/renderer/SectionOcclusionGraph.java
++++ b/net/minecraft/client/renderer/SectionOcclusionGraph.java
+@@ -244,6 +_,7 @@
+         int i = 16;
+         BlockPos blockpos = new BlockPos(Mth.floor(p_294343_.x / 16.0) * 16, Mth.floor(p_294343_.y / 16.0) * 16, Mth.floor(p_294343_.z / 16.0) * 16);
+         BlockPos blockpos1 = blockpos.offset(8, 8, 8);
++        BlockPos.MutableBlockPos mutablepos = new BlockPos.MutableBlockPos();
+ 
+         while (!p_295598_.isEmpty()) {
+             SectionOcclusionGraph.Node sectionocclusiongraph$node = p_295598_.poll();
+@@ -280,24 +_,39 @@
+ 
+                     if (p_295668_ && flag) {
+                         BlockPos blockpos2 = sectionrenderdispatcher$rendersection1.getOrigin();
+-                        BlockPos blockpos3 = blockpos2.offset(
+-                            (direction.getAxis() == Direction.Axis.X ? blockpos1.getX() <= blockpos2.getX() : blockpos1.getX() >= blockpos2.getX()) ? 0 : 16,
+-                            (direction.getAxis() == Direction.Axis.Y ? blockpos1.getY() <= blockpos2.getY() : blockpos1.getY() >= blockpos2.getY()) ? 0 : 16,
+-                            (direction.getAxis() == Direction.Axis.Z ? blockpos1.getZ() <= blockpos2.getZ() : blockpos1.getZ() >= blockpos2.getZ()) ? 0 : 16
+-                        );
+-                        Vec3 vec31 = new Vec3((double)blockpos3.getX(), (double)blockpos3.getY(), (double)blockpos3.getZ());
+-                        Vec3 vec3 = p_294343_.subtract(vec31).normalize().scale(CEILED_SECTION_DIAGONAL);
++                        double d0 = (double)(blockpos2.getX()
++                            + ((direction.getAxis() == Direction.Axis.X ? blockpos1.getX() <= blockpos2.getX() : blockpos1.getX() >= blockpos2.getX()) ? 0 : 16));
++                        double d1 = (double)(blockpos2.getY()
++                            + ((direction.getAxis() == Direction.Axis.Y ? blockpos1.getY() <= blockpos2.getY() : blockpos1.getY() >= blockpos2.getY()) ? 0 : 16));
++                        double d2 = (double)(blockpos2.getZ()
++                            + ((direction.getAxis() == Direction.Axis.Z ? blockpos1.getZ() <= blockpos2.getZ() : blockpos1.getZ() >= blockpos2.getZ()) ? 0 : 16));
++                        double d3 = p_294343_.x - d0;
++                        double d4 = p_294343_.y - d1;
++                        double d5 = p_294343_.z - d2;
++                        double d6 = Math.sqrt(d3 * d3 + d4 * d4 + d5 * d5);
++                        if (d6 < 1.0E-4) {
++                            d3 = 0.0;
++                            d4 = 0.0;
++                            d5 = 0.0;
++                        } else {
++                            d3 = d3 / d6 * CEILED_SECTION_DIAGONAL;
++                            d4 = d4 / d6 * CEILED_SECTION_DIAGONAL;
++                            d5 = d5 / d6 * CEILED_SECTION_DIAGONAL;
++                        }
++
+                         boolean flag2 = true;
++                        LevelHeightAccessor levelheightaccessor = this.viewArea.getLevelHeightAccessor();
+ 
+-                        while (p_294343_.subtract(vec31).lengthSqr() > 3600.0) {
+-                            vec31 = vec31.add(vec3);
+-                            LevelHeightAccessor levelheightaccessor = this.viewArea.getLevelHeightAccessor();
+-                            if (vec31.y > (double)levelheightaccessor.getMaxBuildHeight() || vec31.y < (double)levelheightaccessor.getMinBuildHeight()) {
++                        while ((p_294343_.x - d0) * (p_294343_.x - d0) + (p_294343_.y - d1) * (p_294343_.y - d1) + (p_294343_.z - d2) * (p_294343_.z - d2) > 3600.0) {
++                            d0 += d3;
++                            d1 += d4;
++                            d2 += d5;
++                            if (d1 > (double)levelheightaccessor.getMaxBuildHeight() || d1 < (double)levelheightaccessor.getMinBuildHeight()) {
+                                 break;
+                             }
+ 
+                             SectionRenderDispatcher.RenderSection sectionrenderdispatcher$rendersection2 = this.viewArea
+-                                .getRenderSectionAt(BlockPos.containing(vec31.x, vec31.y, vec31.z));
++                                .getRenderSectionAt(mutablepos.set(Mth.floor(d0), Mth.floor(d1), Mth.floor(d2)));
+                             if (sectionrenderdispatcher$rendersection2 == null
+                                 || p_295507_.sectionToNodeMap.get(sectionrenderdispatcher$rendersection2) == null) {
+                                 flag2 = false;
+@@ -412,7 +_,7 @@
+         }
+ 
+         void addSourceDirection(Direction p_295444_) {
+-            this.sourceDirections = (byte)(this.sourceDirections | this.sourceDirections | 1 << p_295444_.ordinal());
++            this.sourceDirections = (byte)(this.sourceDirections | 1 << p_295444_.ordinal());
+         }
+ 
+         @VisibleForDebug

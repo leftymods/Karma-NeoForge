@@ -1,5 +1,94 @@
 --- a/net/minecraft/server/level/ThreadedLevelLightEngine.java
 +++ b/net/minecraft/server/level/ThreadedLevelLightEngine.java
+@@ -32,6 +_,19 @@
+     private final ProcessorHandle<ChunkTaskPriorityQueueSorter.Message<Runnable>> sorterMailbox;
+     private final int taskPerBatch = 1000;
+     private final AtomicBoolean scheduled = new AtomicBoolean();
++    private static final boolean NAMED_TASKS = Boolean.getBoolean("karma.lightTaskNames");
++
++    private static Runnable named(Runnable task, String prefix, Object value) {
++        return NAMED_TASKS ? Util.name(task, () -> prefix + value) : task;
++    }
++
++    private static Runnable named(Runnable task, String prefix, Object value, Object suffix) {
++        return NAMED_TASKS ? Util.name(task, () -> prefix + value + suffix) : task;
++    }
++
++    private static Runnable named(Runnable task, String prefix, Object value1, String middle, Object value2) {
++        return NAMED_TASKS ? Util.name(task, () -> prefix + value1 + middle + value2) : task;
++    }
+ 
+     public ThreadedLevelLightEngine(
+         LightChunkGetter p_9305_,
+@@ -62,12 +_,12 @@
+             SectionPos.blockToSectionCoord(p_9357_.getX()),
+             SectionPos.blockToSectionCoord(p_9357_.getZ()),
+             ThreadedLevelLightEngine.TaskType.PRE_UPDATE,
+-            Util.name(() -> super.checkBlock(blockpos), () -> "checkBlock " + blockpos)
++            named(() -> super.checkBlock(blockpos), "checkBlock ", blockpos)
+         );
+     }
+ 
+     protected void updateChunkStatus(ChunkPos p_9331_) {
+-        this.addTask(p_9331_.x, p_9331_.z, () -> 0, ThreadedLevelLightEngine.TaskType.PRE_UPDATE, Util.name(() -> {
++        this.addTask(p_9331_.x, p_9331_.z, () -> 0, ThreadedLevelLightEngine.TaskType.PRE_UPDATE, named(() -> {
+             super.retainData(p_9331_, false);
+             super.setLightEnabled(p_9331_, false);
+ 
+@@ -79,7 +_,7 @@
+             for (int j = this.levelHeightAccessor.getMinSection(); j < this.levelHeightAccessor.getMaxSection(); j++) {
+                 super.updateSectionStatus(SectionPos.of(p_9331_, j), true);
+             }
+-        }, () -> "updateChunkStatus " + p_9331_ + " true"));
++        }, "updateChunkStatus ", p_9331_, " true"));
+     }
+ 
+     @Override
+@@ -89,7 +_,7 @@
+             p_9364_.z(),
+             () -> 0,
+             ThreadedLevelLightEngine.TaskType.PRE_UPDATE,
+-            Util.name(() -> super.updateSectionStatus(p_9364_, p_9365_), () -> "updateSectionStatus " + p_9364_ + " " + p_9365_)
++            named(() -> super.updateSectionStatus(p_9364_, p_9365_), "updateSectionStatus ", p_9364_, " ", p_9365_)
+         );
+     }
+ 
+@@ -99,7 +_,7 @@
+             p_285029_.x,
+             p_285029_.z,
+             ThreadedLevelLightEngine.TaskType.PRE_UPDATE,
+-            Util.name(() -> super.propagateLightSources(p_285029_), () -> "propagateLight " + p_285029_)
++            named(() -> super.propagateLightSources(p_285029_), "propagateLight ", p_285029_)
+         );
+     }
+ 
+@@ -109,7 +_,7 @@
+             p_9336_.x,
+             p_9336_.z,
+             ThreadedLevelLightEngine.TaskType.PRE_UPDATE,
+-            Util.name(() -> super.setLightEnabled(p_9336_, p_9337_), () -> "enableLight " + p_9336_ + " " + p_9337_)
++            named(() -> super.setLightEnabled(p_9336_, p_9337_), "enableLight ", p_9336_, " ", p_9337_)
+         );
+     }
+ 
+@@ -120,7 +_,7 @@
+             p_285496_.z(),
+             () -> 0,
+             ThreadedLevelLightEngine.TaskType.PRE_UPDATE,
+-            Util.name(() -> super.queueSectionData(p_285046_, p_285496_, p_285495_), () -> "queueData " + p_285496_)
++            named(() -> super.queueSectionData(p_285046_, p_285496_, p_285495_), "queueData ", p_285496_)
+         );
+     }
+ 
+@@ -144,7 +_,7 @@
+             p_9370_.z,
+             () -> 0,
+             ThreadedLevelLightEngine.TaskType.PRE_UPDATE,
+-            Util.name(() -> super.retainData(p_9370_, p_9371_), () -> "retainData " + p_9370_)
++            named(() -> super.retainData(p_9370_, p_9371_), "retainData ", p_9370_)
+         );
+     }
+ 
 @@ -192,7 +_,7 @@
      }
  
