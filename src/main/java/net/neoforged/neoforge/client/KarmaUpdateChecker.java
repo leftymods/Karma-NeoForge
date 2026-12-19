@@ -33,6 +33,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -47,17 +48,43 @@ public final class KarmaUpdateChecker {
     private static final String DEFAULT_URL = "https://api.github.com/repos/leftymods/Karma-NeoForge/releases/latest";
     private static final AtomicReference<Result> RESULT = new AtomicReference<>(Result.NONE);
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+    private static final AtomicBoolean CHECKING = new AtomicBoolean(false);
+    private static final AtomicBoolean APPLYING = new AtomicBoolean(false);
     private static volatile boolean started;
-    private static volatile boolean applying;
 
     private KarmaUpdateChecker() {}
 
     public static void start() {
         if (started) return;
         started = true;
+        checkNow();
+    }
+
+    public static void checkNow() {
+        String url = updateUrl();
+        if (url == null) {
+            RESULT.set(Result.DISABLED);
+            return;
+        }
+        if (!CHECKING.compareAndSet(false, true)) return;
+        Result previous = RESULT.get();
+        RESULT.set(new Result(false, previous.latest(), previous.url(), null, null, null, null, Status.CHECKING, "Проверка обновлений..."));
+        CompletableFuture.runAsync(() -> {
+            try {
+                check(url);
+            } finally {
+                CHECKING.set(false);
+            }
+        });
+    }
+
+    @Nullable
+    private static String updateUrl() {
         String url = System.getProperty("karma.updateUrl", DEFAULT_URL);
-        if (url.isBlank() || "off".equalsIgnoreCase(url) || "false".equalsIgnoreCase(url)) return;
-        CompletableFuture.runAsync(() -> check(url));
+        if (url == null) return null;
+        url = url.trim();
+        if (url.isEmpty() || "off".equalsIgnoreCase(url) || "false".equalsIgnoreCase(url)) return null;
+        return url;
     }
 
     public static Result result() {
@@ -66,10 +93,13 @@ public final class KarmaUpdateChecker {
 
     public static void downloadAndApply(Path gameDir) {
         Result r = RESULT.get();
-        if (!r.available() || r.installerUrl() == null && r.universalUrl() == null) return;
-        if (applying) return;
-        applying = true;
-        RESULT.set(r.withStatus(Status.DOWNLOADING, "Скачивание..."));
+        if (!r.available()) return;
+        if (r.installerUrl() == null && r.universalUrl() == null) {
+            RESULT.set(r.withStatus(Status.FAILED, "В релизе нет файлов обновления"));
+            return;
+        }
+        if (!APPLYING.compareAndSet(false, true)) return;
+        RESULT.set(r.withStatus(Status.DOWNLOADING, "Загрузка обновления..."));
         CompletableFuture.runAsync(() -> {
             try {
                 HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build();
@@ -86,6 +116,8 @@ public final class KarmaUpdateChecker {
                     download(client, r.universalUrl(), uniFile);
                 }
                 if (instFile == null && uniFile == null) throw new IllegalStateException("no downloaded jar");
+                if (instFile != null) verifyZip(instFile, "version.json");
+                if (uniFile != null) verifyZip(uniFile, null);
                 String currentVer = normalize(currentVersion());
                 String newVer = normalize(r.latest() == null ? "" : r.latest());
                 if (newVer.isEmpty()) throw new IllegalStateException("empty latest version");
@@ -131,7 +163,7 @@ public final class KarmaUpdateChecker {
                     }
                     if (fallback.isEmpty()) {
                         RESULT.set(r.withStatus(Status.FAILED, "Не удалось найти jar для замены"));
-                        applying = false;
+                        APPLYING.set(false);
                         return;
                     }
                     ops.addAll(fallback);
@@ -139,14 +171,28 @@ public final class KarmaUpdateChecker {
                 }
 
                 writeApplyScript(gameDir, updates, ops, deleteCaches);
-                RESULT.set(r.withStatus(Status.READY, "Готово: перезапустите игру"));
+                RESULT.set(r.withStatus(Status.READY, "Обновление загружено"));
                 LOGGER.info("Karma update {} downloaded; prepared apply on exit (roots={}, ops={}, current={})", r.latest(), bases.size(), ops.size(), currentVer);
             } catch (Exception e) {
                 LOGGER.warn("Karma update download failed: {}", e.toString());
-                RESULT.set(r.withStatus(Status.FAILED, "Ошибка обновления"));
-                applying = false;
+                RESULT.set(r.withStatus(Status.FAILED, "Ошибка загрузки обновления"));
+                APPLYING.set(false);
             }
         });
+    }
+
+    private static void verifyZip(Path file, @Nullable String requiredEntry) throws Exception {
+        if (!Files.isRegularFile(file) || Files.size(file) == 0) {
+            throw new IllegalStateException("Скачанный файл пустой: " + file.getFileName());
+        }
+        try (ZipFile zip = new ZipFile(file.toFile())) {
+            if (zip.size() == 0) {
+                throw new IllegalStateException("Скачанный файл повреждён: " + file.getFileName());
+            }
+            if (requiredEntry != null && zip.getEntry(requiredEntry) == null) {
+                throw new IllegalStateException("В скачанном файле нет " + requiredEntry + ": " + file.getFileName());
+            }
+        }
     }
 
     private static void check(String url) {
@@ -158,26 +204,45 @@ public final class KarmaUpdateChecker {
                     .header("User-Agent", "Karma-NeoForge-UpdateChecker")
                     .GET().build();
             HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
-            if (resp.statusCode() < 200 || resp.statusCode() >= 300) return;
+            if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+                LOGGER.debug("Karma update check failed: HTTP {}", resp.statusCode());
+                failCheck();
+                return;
+            }
             JsonObject json = JsonParser.parseString(resp.body()).getAsJsonObject();
             String tag = getString(json, "tag_name");
             if (tag == null || tag.isBlank()) tag = getString(json, "name");
             String html = getString(json, "html_url");
-            if (tag == null) return;
+            if (tag == null || tag.isBlank()) {
+                failCheck();
+                return;
+            }
             String latest = normalize(tag);
             String current = normalize(currentVersion());
+            String releaseUrl = html != null && !html.isBlank() ? html : "https://github.com/leftymods/Karma-NeoForge/releases";
             if (!latest.isEmpty() && !latest.equals(current) && isNewer(latest, current)) {
                 Asset inst = pickAsset(json, "-installer.jar");
                 Asset uni = pickAsset(json, "-universal.jar");
-                RESULT.set(new Result(true, tag, html != null ? html : "https://github.com/leftymods/Karma-NeoForge/releases",
+                RESULT.set(new Result(true, tag, releaseUrl,
                         inst != null ? inst.name : null, inst != null ? inst.url : null,
                         uni != null ? uni.name : null, uni != null ? uni.url : null,
                         Status.AVAILABLE, null));
                 LOGGER.info("Karma update available: {} (current {})", tag, currentVersion());
+            } else {
+                String ver = currentVersion();
+                RESULT.set(new Result(false, tag, releaseUrl, null, null, null, null,
+                        Status.UP_TO_DATE, "Установлена последняя версия" + (ver == null || ver.isBlank() ? "" : " " + ver)));
+                LOGGER.info("Karma is up to date: current={}, latest={}", ver, tag);
             }
         } catch (Exception e) {
-            LOGGER.debug("Karma update check skipped: {}", e.toString());
+            LOGGER.debug("Karma update check failed: {}", e.toString());
+            failCheck();
         }
+    }
+
+    private static void failCheck() {
+        RESULT.set(new Result(false, null, "https://github.com/leftymods/Karma-NeoForge/releases",
+                null, null, null, null, Status.CHECK_FAILED, "Не удалось проверить обновления"));
     }
 
     private static void download(HttpClient client, String url, Path out) throws Exception {
@@ -188,8 +253,14 @@ public final class KarmaUpdateChecker {
                 .GET().build();
         HttpResponse<InputStream> resp = client.send(req, HttpResponse.BodyHandlers.ofInputStream());
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) throw new IllegalStateException("HTTP " + resp.statusCode());
+        long expected = resp.headers().firstValueAsLong("Content-Length").orElse(-1L);
         try (InputStream in = resp.body()) {
             Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
+        }
+        long actual = Files.size(out);
+        if (actual <= 0 || expected >= 0 && actual != expected) {
+            Files.deleteIfExists(out);
+            throw new IllegalStateException("Неполная загрузка " + out.getFileName() + " (" + actual + "/" + expected + ")");
         }
     }
 
@@ -370,6 +441,7 @@ public final class KarmaUpdateChecker {
                     JsonObject artifact = downloads.has("artifact") && downloads.get("artifact").isJsonObject()
                             ? downloads.getAsJsonObject("artifact") : new JsonObject();
                     String path = "net/neoforged/neoforge/" + newVer + "/neoforge-" + newVer + "-universal.jar";
+                    entry.addProperty("name", "net.neoforged:neoforge:" + newVer + ":universal");
                     artifact.addProperty("path", path);
                     artifact.addProperty("sha1", sha1(uniFile));
                     artifact.addProperty("size", Files.size(uniFile));
@@ -545,20 +617,24 @@ public final class KarmaUpdateChecker {
         boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         if (windows) {
             Path ps1 = updates.resolve("apply-karma-update.ps1");
+            Path log = updates.resolve("apply.log");
             StringBuilder sb = new StringBuilder();
             sb.append("$ErrorActionPreference='Stop'\n");
             sb.append("$pidToWait=").append(ProcessHandle.current().pid()).append("\n");
-            sb.append("try { Wait-Process -Id $pidToWait -ErrorAction SilentlyContinue } catch {}\n");
-            sb.append("Start-Sleep -Milliseconds 500\n");
+            sb.append("$log='").append(esc(log.toAbsolutePath().toString())).append("'\n");
+            sb.append("try {\n");
+            sb.append("  Wait-Process -Id $pidToWait -ErrorAction SilentlyContinue\n");
+            sb.append("  Start-Sleep -Milliseconds 500\n");
             for (FileOp op : ops) {
-                sb.append("Copy-Item -LiteralPath '").append(esc(op.source.toAbsolutePath().toString())).append("' -Destination '")
+                sb.append("  Copy-Item -LiteralPath '").append(esc(op.source.toAbsolutePath().toString())).append("' -Destination '")
                         .append(esc(op.target.toAbsolutePath().toString())).append("' -Force\n");
             }
             for (Path cache : deleteCaches) {
-                sb.append("if(Test-Path -LiteralPath '").append(esc(cache.toAbsolutePath().toString())).append("'){ Remove-Item -LiteralPath '")
+                sb.append("  if(Test-Path -LiteralPath '").append(esc(cache.toAbsolutePath().toString())).append("'){ Remove-Item -LiteralPath '")
                         .append(esc(cache.toAbsolutePath().toString())).append("' -Force -ErrorAction SilentlyContinue }\n");
             }
-            sb.append("Write-Host 'Karma update applied.'\n");
+            sb.append("  Add-Content -LiteralPath $log -Value ('OK ' + (Get-Date -Format o))\n");
+            sb.append("} catch { Add-Content -LiteralPath $log -Value ('ERROR ' + $_.Exception.Message); exit 1 }\n");
             Files.writeString(ps1, sb.toString(), StandardCharsets.UTF_8);
             Path cmd = updates.resolve("apply-karma-update.cmd");
             Files.writeString(cmd, "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0apply-karma-update.ps1\"\r\n", StandardCharsets.UTF_8);
@@ -569,11 +645,14 @@ public final class KarmaUpdateChecker {
                     .start();
         } else {
             Path sh = updates.resolve("apply-karma-update.sh");
+            Path log = updates.resolve("apply.log");
             StringBuilder bash = new StringBuilder();
             bash.append("#!/usr/bin/env sh\nset -eu\n");
             bash.append("PID=").append(ProcessHandle.current().pid()).append("\n");
+            bash.append("LOG='").append(escSh(log.toAbsolutePath().toString())).append("'\n");
             bash.append("while kill -0 \"$PID\" 2>/dev/null; do sleep 1; done\n");
             bash.append("sleep 1\n");
+            bash.append("trap 'echo \"ERROR\" >> \"$LOG\"' EXIT\n");
             for (FileOp op : ops) {
                 bash.append("cp -f '").append(escSh(op.source.toAbsolutePath().toString())).append("' '")
                         .append(escSh(op.target.toAbsolutePath().toString())).append("'\n");
@@ -581,7 +660,8 @@ public final class KarmaUpdateChecker {
             for (Path cache : deleteCaches) {
                 bash.append("rm -f '").append(escSh(cache.toAbsolutePath().toString())).append("'\n");
             }
-            bash.append("echo 'Karma update applied.'\n");
+            bash.append("echo \"OK $(date -u +%Y-%m-%dT%H:%M:%SZ)\" >> \"$LOG\"\n");
+            bash.append("trap - EXIT\n");
             Files.writeString(sh, bash.toString(), StandardCharsets.UTF_8);
             try { sh.toFile().setExecutable(true); } catch (Throwable ignored) {}
             new ProcessBuilder("sh", sh.toAbsolutePath().toString())
@@ -664,13 +744,14 @@ public final class KarmaUpdateChecker {
 
     private record FileOp(Path source, Path target) {}
 
-    public enum Status { NONE, AVAILABLE, DOWNLOADING, READY, FAILED }
+    public enum Status { NONE, AVAILABLE, DOWNLOADING, READY, FAILED, CHECKING, UP_TO_DATE, CHECK_FAILED, DISABLED }
 
     public record Result(boolean available, @Nullable String latest, @Nullable String url,
             @Nullable String installerName, @Nullable String installerUrl,
             @Nullable String universalName, @Nullable String universalUrl,
             Status status, @Nullable String statusText) {
         static final Result NONE = new Result(false, null, null, null, null, null, null, Status.NONE, null);
+        static final Result DISABLED = new Result(false, null, null, null, null, null, null, Status.DISABLED, "Проверка обновлений отключена");
         Result withStatus(Status s, @Nullable String text) {
             return new Result(available, latest, url, installerName, installerUrl, universalName, universalUrl, s, text);
         }
