@@ -53,6 +53,7 @@ public final class KarmaUpdateChecker {
     private static final AtomicBoolean APPLYING = new AtomicBoolean(false);
     private static volatile JsonObject release;
     private static volatile boolean started;
+    private static final java.util.concurrent.atomic.AtomicReference<Progress> PROGRESS = new java.util.concurrent.atomic.AtomicReference<>(Progress.NONE);
 
     private KarmaUpdateChecker() {}
 
@@ -101,6 +102,15 @@ public final class KarmaUpdateChecker {
         return RESULT.get();
     }
 
+    /** Live download/install progress for the update screen. */
+    public static Progress progress() {
+        return PROGRESS.get();
+    }
+
+    public record Progress(String phase, String label, float fraction) {
+        static final Progress NONE = new Progress("", "", 0f);
+    }
+
     public static synchronized void downloadAndApply(Path gameDir) {
         if (CHECKING.get() || RESULT.get().status() == Status.READY) return;
         Result r = RESULT.get();
@@ -110,7 +120,14 @@ public final class KarmaUpdateChecker {
             return;
         }
         if (!APPLYING.compareAndSet(false, true)) return;
+        PROGRESS.set(new Progress("download", "Подготовка...", 0f));
         RESULT.set(r.withStatus(Status.DOWNLOADING, "Загрузка обновления..."));
+        var progress = new KarmaDownload.Progress() {
+            @Override
+            public void update(String phase, String label, float fraction) {
+                PROGRESS.set(new Progress(phase, label, fraction));
+            }
+        };
         CompletableFuture.runAsync(() -> {
             try {
                 HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build();
@@ -126,11 +143,11 @@ public final class KarmaUpdateChecker {
                 Path uniFile = null;
                 if (r.installerUrl() != null && r.installerName() != null) {
                     instFile = updates.resolve(r.installerName());
-                    KarmaDownload.fetch(client, release, r.installerUrl(), instFile, newVer, previous.resolve("neoforge-" + currentVer + "-installer.jar"), currentVer);
+                    KarmaDownload.fetch(client, release, r.installerUrl(), instFile, newVer, previous.resolve("neoforge-" + currentVer + "-installer.jar"), currentVer, progress);
                 }
                 if (r.universalUrl() != null && r.universalName() != null) {
                     uniFile = updates.resolve(r.universalName());
-                    KarmaDownload.fetch(client, release, r.universalUrl(), uniFile, newVer, previous.resolve("neoforge-" + currentVer + "-universal.jar"), currentVer);
+                    KarmaDownload.fetch(client, release, r.universalUrl(), uniFile, newVer, previous.resolve("neoforge-" + currentVer + "-universal.jar"), currentVer, progress);
                 }
                 if (instFile == null && uniFile == null) throw new IllegalStateException("no downloaded jar");
                 if (instFile != null) verifyZip(instFile, "version.json");
@@ -171,6 +188,7 @@ public final class KarmaUpdateChecker {
                     }
                 }
 
+                PROGRESS.set(new Progress("install", "Подготовка установки...", 0.95f));
                 net.neoforged.neoforge.internal.KarmaTrial.snapshot(gameDir, newVer, ops.stream().map(FileOp::target).toList());
                 try {
                     writeApplyScript(gameDir, updates, ops, deleteCaches);
@@ -178,10 +196,12 @@ public final class KarmaUpdateChecker {
                     net.neoforged.neoforge.internal.KarmaTrial.confirm(gameDir, newVer);
                     throw failure;
                 }
+                PROGRESS.set(new Progress("ready", "Обновление готово", 1f));
                 RESULT.set(r.withStatus(Status.READY, "Обновление загружено"));
                 LOGGER.info("Karma update {} downloaded; prepared apply on exit (roots={}, ops={}, current={})", r.latest(), bases.size(), ops.size(), currentVer);
             } catch (Exception e) {
                 LOGGER.warn("Karma update download failed: {}", e.toString());
+                PROGRESS.set(new Progress("failed", "Ошибка загрузки", 0f));
                 RESULT.set(r.withStatus(Status.FAILED, "Ошибка загрузки обновления"));
                 APPLYING.set(false);
             }

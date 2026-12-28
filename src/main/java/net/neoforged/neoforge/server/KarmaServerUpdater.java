@@ -100,11 +100,11 @@ public final class KarmaServerUpdater {
             Path updates = serverDir.resolve("karma-updates");
             Files.createDirectories(updates);
             Path stagedInstaller = updates.resolve(installer.name);
-            KarmaDownload.fetch(client, json, installer.url, stagedInstaller, latest, currentDir.resolve("neoforge-" + current + "-installer.jar"), current);
+            KarmaDownload.fetch(client, json, installer.url, stagedInstaller, latest, currentDir.resolve("neoforge-" + current + "-installer.jar"), current, (phase, label, fraction) -> {});
             Path stagedUniversal = null;
             if (universal != null) {
                 stagedUniversal = updates.resolve(universal.name);
-                KarmaDownload.fetch(client, json, universal.url, stagedUniversal, latest, currentDir.resolve("neoforge-" + current + "-universal.jar"), current);
+                KarmaDownload.fetch(client, json, universal.url, stagedUniversal, latest, currentDir.resolve("neoforge-" + current + "-universal.jar"), current, (phase, label, fraction) -> {});
             }
 
             Path newDir = serverDir.resolve("libraries").resolve("net").resolve("neoforged").resolve("neoforge").resolve(latest);

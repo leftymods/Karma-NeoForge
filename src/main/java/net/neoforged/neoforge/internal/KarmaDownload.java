@@ -18,11 +18,26 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Flow;
+import java.util.function.DoubleConsumer;
 import java.util.zip.ZipFile;
 
 public final class KarmaDownload {
+    private static final int MAX_CHAIN_STEPS = 8;
+    private static final Map<String, JsonObject> RELEASE_CACHE = new ConcurrentHashMap<>();
+
     private KarmaDownload() {}
+
+    /** Phase, label and completion 0..1 reported to the update UI. */
+    public interface Progress {
+        void update(String phase, String label, float fraction);
+    }
 
     public static void validateVersion(String version) {
         if (!version.matches("21\\.1\\.[0-9]{1,9}")) throw new IllegalArgumentException("Unsupported Karma version: " + version);
@@ -57,7 +72,7 @@ public final class KarmaDownload {
         }
     }
 
-    public static void fetch(HttpClient client, JsonObject release, String url, Path target, String version, Path base, String current) throws Exception {
+    public static void fetch(HttpClient client, JsonObject release, String url, Path target, String version, Path base, String current, Progress progress) throws Exception {
         String name = target.getFileName().toString();
         URI uri = URI.create(url);
         if (!"https".equalsIgnoreCase(uri.getScheme())) throw new IOException("HTTPS required");
@@ -76,10 +91,14 @@ public final class KarmaDownload {
                         Path patch = Files.createTempFile(target.getParent(), "karma-", ".kdl");
                         try {
                             URI source = URI.create(delta.get("browser_download_url").getAsString());
-                            if (!"https".equalsIgnoreCase(source.getScheme()) || delta.get("size").getAsLong() >= size) break;
+                            long deltaSize = delta.get("size").getAsLong();
+                            if (!"https".equalsIgnoreCase(source.getScheme()) || deltaSize >= size) break;
+                            progress.update("delta", "Загрузка изменений " + name, 0f);
                             var get = HttpRequest.newBuilder(source).timeout(Duration.ofMinutes(2)).build();
-                            if (client.send(get, HttpResponse.BodyHandlers.ofFile(patch)).statusCode() != 200) break;
-                            KarmaDelta.apply(base, patch, tmp, size);
+                            var response = client.send(get, info -> new CountingBodySubscriber(patch, deltaSize, f -> progress.update("delta", "Загрузка изменений " + name, (float) f)));
+                            if (response.statusCode() != 200) break;
+                            progress.update("apply", "Применение изменений " + name, 0f);
+                            KarmaDelta.apply(base, patch, tmp, size, f -> progress.update("apply", "Применение изменений " + name, (float) f));
                             verify(tmp, digest, size, version, name.endsWith("-installer.jar"));
                             Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                             return;
@@ -90,9 +109,11 @@ public final class KarmaDownload {
                         }
                         break;
                     }
+                    if (tryDeltaChain(client, release, name, target, version, base, current, size, progress)) return;
                 }
+                progress.update("download", "Загрузка " + name, 0f);
                 var request = HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(3)).build();
-                var response = client.send(request, HttpResponse.BodyHandlers.ofFile(tmp, java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING));
+                var response = client.send(request, info -> new CountingBodySubscriber(tmp, size, f -> progress.update("download", "Загрузка " + name, (float) f)));
                 if (response.statusCode() != 200) throw new IOException("HTTP " + response.statusCode());
                 verify(tmp, digest, size, version, name.endsWith("-installer.jar"));
                 Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -102,5 +123,174 @@ public final class KarmaDownload {
             }
         }
         throw new IOException("Unknown release asset");
+    }
+
+    /**
+     * When the client is older than the direct delta in the latest release, walk intermediate releases
+     * (for example 21.1.303 -> 21.1.304 -> 21.1.305), verifying every intermediate jar against its own release digest.
+     */
+    private static boolean tryDeltaChain(HttpClient client, JsonObject latestRelease, String name, Path target, String version,
+            Path base, String current, long fullSize, Progress progress) {
+        try {
+            String[] curParts = current.split("\\.");
+            String[] tgtParts = version.split("\\.");
+            if (curParts.length != 3 || tgtParts.length != 3 || !curParts[0].equals(tgtParts[0]) || !curParts[1].equals(tgtParts[1])) return false;
+            int cur = Integer.parseInt(curParts[2]);
+            int tgt = Integer.parseInt(tgtParts[2]);
+            if (tgt <= cur || tgt - cur > MAX_CHAIN_STEPS) return false;
+            String prefix = curParts[0] + "." + curParts[1] + ".";
+            List<JsonObject> stepDeltas = new ArrayList<>();
+            List<JsonObject> stepFulls = new ArrayList<>();
+            List<String> stepVersions = new ArrayList<>();
+            long totalDelta = 0;
+            String prev = current;
+            for (int n = cur + 1; n <= tgt; n++) {
+                String v = prefix + n;
+                JsonObject rel = v.equals(version) ? latestRelease : fetchRelease(client, v, latestRelease);
+                if (rel == null || !rel.has("assets") || !rel.get("assets").isJsonArray()) return false;
+                String fullName = name.replace(version, v);
+                JsonObject full = findAsset(rel, fullName);
+                JsonObject delta = findAsset(rel, fullName + ".from-" + prev + ".kdl");
+                if (full == null || delta == null || !hasDigest(full) || !hasDigest(delta)) return false;
+                long deltaSize = delta.get("size").getAsLong();
+                if (deltaSize <= 0) return false;
+                totalDelta += deltaSize;
+                stepFulls.add(full);
+                stepDeltas.add(delta);
+                stepVersions.add(v);
+                prev = v;
+            }
+            if (totalDelta >= fullSize) return false;
+
+            Path curJar = Files.createTempFile(target.getParent(), "karma-chain-", ".jar");
+            try {
+                Files.copy(base, curJar, StandardCopyOption.REPLACE_EXISTING);
+                long done = 0;
+                for (int i = 0; i < stepVersions.size(); i++) {
+                    String v = stepVersions.get(i);
+                    String prevVer = i == 0 ? current : stepVersions.get(i - 1);
+                    JsonObject full = stepFulls.get(i);
+                    JsonObject delta = stepDeltas.get(i);
+                    long deltaSize = delta.get("size").getAsLong();
+                    long stepFullSize = full.get("size").getAsLong();
+                    String digest = full.get("digest").getAsString();
+                    String label = "Изменения " + prevVer + " → " + v;
+                    Path patch = Files.createTempFile(target.getParent(), "karma-", ".kdl");
+                    Path nextJar = Files.createTempFile(target.getParent(), "karma-chain-", ".jar");
+                    try {
+                        URI source = URI.create(delta.get("browser_download_url").getAsString());
+                        if (!"https".equalsIgnoreCase(source.getScheme())) return false;
+                        long baseDone = done;
+                        long total = totalDelta;
+                        progress.update("delta", "Загрузка " + label, (float) baseDone / total);
+                        var get = HttpRequest.newBuilder(source).timeout(Duration.ofMinutes(2)).build();
+                        var response = client.send(get, info -> new CountingBodySubscriber(patch, deltaSize,
+                                f -> progress.update("delta", "Загрузка " + label, (float) ((baseDone + f * deltaSize) / total))));
+                        if (response.statusCode() != 200) return false;
+                        progress.update("apply", label, (float) baseDone / total);
+                        KarmaDelta.apply(curJar, patch, nextJar, stepFullSize,
+                                f -> progress.update("apply", label, (float) ((baseDone + f * deltaSize) / total)));
+                        verify(nextJar, digest, stepFullSize, v, name.endsWith("-installer.jar"));
+                        Files.move(nextJar, curJar, StandardCopyOption.REPLACE_EXISTING);
+                        done += deltaSize;
+                    } finally {
+                        Files.deleteIfExists(patch);
+                        Files.deleteIfExists(nextJar);
+                    }
+                }
+                JsonObject finalAsset = findAsset(latestRelease, name);
+                if (finalAsset == null || !hasDigest(finalAsset)) return false;
+                verify(curJar, finalAsset.get("digest").getAsString(), finalAsset.get("size").getAsLong(), version, name.endsWith("-installer.jar"));
+                Files.move(curJar, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                return true;
+            } finally {
+                Files.deleteIfExists(curJar);
+            }
+        } catch (Exception invalid) {
+            System.err.println("Karma delta chain unavailable, using full jar: " + invalid);
+            return false;
+        }
+    }
+
+    private static JsonObject fetchRelease(HttpClient client, String version, JsonObject latestRelease) {
+        String base = releasesBase(latestRelease);
+        return RELEASE_CACHE.computeIfAbsent(base + version, key -> {
+            try {
+                HttpRequest req = HttpRequest.newBuilder(URI.create(key))
+                        .timeout(Duration.ofSeconds(8))
+                        .header("Accept", "application/vnd.github+json")
+                        .header("User-Agent", "Karma-NeoForge-UpdateChecker")
+                        .GET().build();
+                HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
+                if (resp.statusCode() != 200) return null;
+                return JsonParser.parseString(resp.body()).getAsJsonObject();
+            } catch (Exception e) {
+                return null;
+            }
+        });
+    }
+
+    private static String releasesBase(JsonObject release) {
+        String url = release.has("url") && release.get("url").isJsonPrimitive() ? release.get("url").getAsString() : "";
+        int idx = url.indexOf("/releases/");
+        if (idx > 0) return url.substring(0, idx) + "/releases/tags/v";
+        return "https://api.github.com/repos/leftymods/Karma-NeoForge/releases/tags/v";
+    }
+
+    private static JsonObject findAsset(JsonObject release, String name) {
+        if (!release.has("assets") || !release.get("assets").isJsonArray()) return null;
+        for (var el : release.getAsJsonArray("assets")) {
+            if (!el.isJsonObject()) continue;
+            JsonObject a = el.getAsJsonObject();
+            if (a.has("name") && a.get("name").isJsonPrimitive() && name.equals(a.get("name").getAsString())) return a;
+        }
+        return null;
+    }
+
+    private static boolean hasDigest(JsonObject asset) {
+        return asset.has("digest") && asset.get("digest").isJsonPrimitive() && asset.get("digest").getAsString().startsWith("sha256:");
+    }
+
+    /** Counts received bytes for the UI while the delegate writes them to disk. */
+    private static final class CountingBodySubscriber implements HttpResponse.BodySubscriber<Void> {
+        private final HttpResponse.BodySubscriber<Void> delegate;
+        private final long expected;
+        private final DoubleConsumer fraction;
+        private long received;
+
+        CountingBodySubscriber(Path file, long expected, DoubleConsumer fraction) {
+            this.delegate = HttpResponse.BodySubscribers.mapping(
+                    HttpResponse.BodySubscribers.ofFile(file, java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING),
+                    path -> null);
+            this.expected = expected;
+            this.fraction = fraction;
+        }
+
+        @Override
+        public CompletionStage<Void> getBody() {
+            return delegate.getBody();
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            delegate.onSubscribe(subscription);
+        }
+
+        @Override
+        public void onNext(List<java.nio.ByteBuffer> item) {
+            for (var buffer : item) received += buffer.remaining();
+            if (expected > 0) fraction.accept(Math.min(1d, (double) received / expected));
+            delegate.onNext(item);
+        }
+
+        @Override
+        public void onError(Throwable throwable) {
+            delegate.onError(throwable);
+        }
+
+        @Override
+        public void onComplete() {
+            delegate.onComplete();
+        }
     }
 }

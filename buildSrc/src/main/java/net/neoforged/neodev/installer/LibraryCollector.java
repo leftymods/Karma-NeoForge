@@ -111,7 +111,7 @@ class LibraryCollector {
                     .build();
 
             Function<String, CompletableFuture<Library>> makeRequest = (String previousError) -> {
-                return httpClient.sendAsync(request, HttpResponse.BodyHandlers.discarding())
+                return sendWithRetry(request, artifactUri, 3)
                         .thenApply(response -> {
                             if (response.statusCode() != 200) {
                                 LOGGER.info("  Got {} for {}", response.statusCode(), artifactUri);
@@ -146,6 +146,17 @@ class LibraryCollector {
         }
 
         libraries.add(libraryFuture);
+    }
+
+    /** The repository drops a few TLS handshakes when many libraries are probed at once. */
+    private CompletableFuture<HttpResponse<Void>> sendWithRetry(HttpRequest request, URI uri, int attempts) {
+        return httpClient.sendAsync(request, HttpResponse.BodyHandlers.discarding())
+                .exceptionallyCompose(error -> {
+                    if (attempts <= 1) return CompletableFuture.failedFuture(error);
+                    LOGGER.info("  Retrying {} after {}", uri, error.getMessage());
+                    return CompletableFuture.supplyAsync(() -> null, CompletableFuture.delayedExecutor(300, java.util.concurrent.TimeUnit.MILLISECONDS))
+                            .thenCompose(ignored -> sendWithRetry(request, uri, attempts - 1));
+                });
     }
 
     static String sha1Hash(Path path) throws IOException {

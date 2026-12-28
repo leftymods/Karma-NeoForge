@@ -17,14 +17,7 @@
 +        if (u.available() && u.status() == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.AVAILABLE
 +            && !java.util.Objects.equals(promptedKarmaVersion, u.latest()) && this.minecraft.screen == this && this.minecraft.getOverlay() == null) {
 +            promptedKarmaVersion = u.latest();
-+            this.minecraft.setScreen(new ConfirmScreen(accepted -> {
-+                this.minecraft.setScreen(this);
-+                if (accepted && u.equals(net.neoforged.neoforge.client.KarmaUpdateChecker.result())) {
-+                    net.neoforged.neoforge.client.KarmaUpdateChecker.downloadAndApply(this.minecraft.gameDirectory.toPath());
-+                }
-+            }, Component.literal("Доступна Karma " + u.latest()),
-+                Component.literal("Скачать обновление? Изменения вступят в силу после перезапуска. Если лаунчер не поддерживается, установите скачанный файл вручную."),
-+                Component.literal("Да, обновить"), Component.literal("Не сейчас")));
++            this.minecraft.setScreen(new net.neoforged.neoforge.client.gui.KarmaUpdateScreen(this, u));
 +            return;
 +        }
 +        if (!u.equals(this.karmaUpdateShown)) {
@@ -94,7 +87,7 @@
 +                if (current.status() == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.READY) {
 +                    this.minecraft.stop();
 +                } else if (current.available() && (current.status() == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.FAILED || current.status() == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.AVAILABLE)) {
-+                    net.neoforged.neoforge.client.KarmaUpdateChecker.downloadAndApply(this.minecraft.gameDirectory.toPath());
++                    this.minecraft.setScreen(new net.neoforged.neoforge.client.gui.KarmaUpdateScreen(this, current));
 +                } else if (current.status() != net.neoforged.neoforge.client.KarmaUpdateChecker.Status.CHECKING && current.status() != net.neoforged.neoforge.client.KarmaUpdateChecker.Status.DOWNLOADING && current.status() != net.neoforged.neoforge.client.KarmaUpdateChecker.Status.DISABLED) {
 +                    net.neoforged.neoforge.client.KarmaUpdateChecker.checkNow();
 +                }
