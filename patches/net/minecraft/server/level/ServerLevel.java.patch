@@ -73,7 +73,7 @@
                              profilerfiller.pop();
                          }
                      }
-@@ -427,6 +_,38 @@
+@@ -427,6 +_,39 @@
          profilerfiller.pop();
      }
  
@@ -85,6 +85,7 @@
 +            return false;
 +        }
 +        if (entity instanceof Player
++            || (entity instanceof net.minecraft.world.entity.Mob mob && mob.getTarget() != null)
 +            || entity instanceof net.minecraft.world.entity.projectile.Projectile
 +            || entity instanceof net.minecraft.world.entity.npc.AbstractVillager
 +            || entity.isVehicle()

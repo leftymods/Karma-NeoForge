@@ -1,14 +1,11 @@
 --- a/net/minecraft/server/network/PlayerChunkSender.java
 +++ b/net/minecraft/server/network/PlayerChunkSender.java
-@@ -22,27 +_,41 @@
- 
- public class PlayerChunkSender {
+@@ -24,25 +_,39 @@
      private static final Logger LOGGER = LogUtils.getLogger();
--    public static final float MIN_CHUNKS_PER_TICK = 0.01F;
-+    public static final float MIN_CHUNKS_PER_TICK = 1.0F;
+     public static final float MIN_CHUNKS_PER_TICK = 0.01F;
      public static final float MAX_CHUNKS_PER_TICK = 64.0F;
 -    private static final float START_CHUNKS_PER_TICK = 9.0F;
-+    private static final float START_CHUNKS_PER_TICK = 24.0F;
++    private static final float START_CHUNKS_PER_TICK = 6.0F;
      private static final int MAX_UNACKNOWLEDGED_BATCHES = 10;
      private final LongSet pendingChunks = new LongOpenHashSet();
      private final boolean memoryConnection;
@@ -20,8 +17,7 @@
 +    private float desiredChunksPerTick = START_CHUNKS_PER_TICK;
      private float batchQuota;
      private int unacknowledgedBatches;
--    private int maxUnacknowledgedBatches = 1;
-+    private int maxUnacknowledgedBatches = 4;
+     private int maxUnacknowledgedBatches = 1;
  
      public PlayerChunkSender(boolean p_294754_) {
          this.memoryConnection = p_294754_;
@@ -48,13 +44,19 @@
              p_294214_.connection.send(new ClientboundForgetLevelChunkPacket(p_294933_));
          }
      }
-@@ -55,6 +_,10 @@
+@@ -50,11 +_,15 @@
+     public void sendNextChunks(ServerPlayer p_296009_) {
+         if (this.unacknowledgedBatches < this.maxUnacknowledgedBatches) {
+             float f = Math.max(1.0F, this.desiredChunksPerTick);
+-            this.batchQuota = Math.min(this.batchQuota + this.desiredChunksPerTick, f);
++            this.batchQuota = Math.min(this.batchQuota + this.desiredChunksPerTick, Math.max(f, 1.0F + this.desiredChunksPerTick));
+             if (!(this.batchQuota < 1.0F)) {
                  if (!this.pendingChunks.isEmpty()) {
                      ServerLevel serverlevel = p_296009_.serverLevel();
                      ChunkMap chunkmap = serverlevel.getChunkSource().chunkMap;
 +                    long sendStart = net.minecraft.Util.getNanos();
 +                    if (serverlevel.getServer().isTickOverBudget(45_000_000L)) {
-+                        this.sendLimit = Math.min(this.sendLimit, 2);
++                        this.sendLimit = Math.min(this.sendLimit, 1);
 +                    }
                      List<LevelChunk> list = this.collectChunksToSend(chunkmap, p_296009_.chunkPosition());
                      if (!list.isEmpty()) {
@@ -111,13 +113,14 @@
  
 -        for (LevelChunk levelchunk : list) {
 -            this.pendingChunks.remove(levelchunk.getPos().toLong());
+-        }
 +        // Keep the heap between batches while the player stays in the same chunk.
 +        if (this.sendOrder == null || !p_295659_.equals(this.sendCenter)) {
 +            this.sendCenter = p_295659_;
 +            this.sendOrder = new it.unimi.dsi.fastutil.longs.LongHeapPriorityQueue(
 +                this.pendingChunks.toLongArray(), (a, b) -> Integer.compare(p_295659_.distanceSquared(a), p_295659_.distanceSquared(b))
 +            );
-         }
++        }
 +        List<LevelChunk> list = new java.util.ArrayList<>(limit);
 +        it.unimi.dsi.fastutil.longs.LongArrayList unavailable = null;
 +        while (!this.sendOrder.isEmpty() && list.size() < limit) {
@@ -140,19 +143,18 @@
      }
  
      public void onChunkBatchReceivedByClient(float p_294462_) {
-+        if (this.unacknowledgedBatches == 0) {
-+            return;
-+        }
-         this.unacknowledgedBatches--;
+-        this.unacknowledgedBatches--;
 -        this.desiredChunksPerTick = Double.isNaN((double)p_294462_) ? 0.01F : Mth.clamp(p_294462_, 0.01F, 64.0F);
--        if (this.unacknowledgedBatches == 0) {
+         if (this.unacknowledgedBatches == 0) {
 -            this.batchQuota = 1.0F;
--        }
++            return;
+         }
 -
 -        this.maxUnacknowledgedBatches = 10;
-+        float ceiling = this.memoryConnection ? 16.0F : MAX_CHUNKS_PER_TICK;
++        this.unacknowledgedBatches--;
++        float ceiling = this.memoryConnection ? 16.0F : 12.0F;
 +        this.desiredChunksPerTick = Float.isNaN(p_294462_) ? MIN_CHUNKS_PER_TICK : Mth.clamp(p_294462_, MIN_CHUNKS_PER_TICK, ceiling);
-+        this.maxUnacknowledgedBatches = this.memoryConnection ? MAX_UNACKNOWLEDGED_BATCHES : 12;
++        this.maxUnacknowledgedBatches = this.memoryConnection ? MAX_UNACKNOWLEDGED_BATCHES : 3;
      }
  
      public boolean isPending(long p_296128_) {

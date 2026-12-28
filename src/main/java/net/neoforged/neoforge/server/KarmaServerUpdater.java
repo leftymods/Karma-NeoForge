@@ -10,7 +10,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.logging.LogUtils;
-import java.io.InputStream;
+import net.neoforged.neoforge.internal.KarmaDownload;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -35,7 +35,26 @@ public final class KarmaServerUpdater {
 
     private KarmaServerUpdater() {}
 
+    private static java.util.List<Path> launchFiles(Path root, String current) {
+        Path dir = root.resolve("libraries/net/neoforged/neoforge").resolve(current);
+        return java.util.List.of(root.resolve("run.bat"), root.resolve("run.sh"), dir.resolve("win_args.txt"), dir.resolve("unix_args.txt"));
+    }
+
+    static void watchStartup(MinecraftServer server) {
+        Path root = server.getServerDirectory();
+        try {
+            Path previous = root.resolve("karma-updates/previous-version");
+            if (!Files.isRegularFile(previous)) return;
+            String old = Files.readString(previous);
+            KarmaDownload.validateVersion(old);
+            net.neoforged.neoforge.internal.KarmaTrial.watch(root, normalize(currentVersion()), launchFiles(root, old));
+        } catch (Exception e) {
+            LOGGER.warn("Cannot arm Karma rollback", e);
+        }
+    }
+
     public static void start(MinecraftServer server) {
+        net.neoforged.neoforge.internal.KarmaTrial.confirm(server.getServerDirectory(), normalize(currentVersion()));
         if (started) return;
         started = true;
         String url = System.getProperty("karma.updateUrl", DEFAULT_URL);
@@ -47,6 +66,7 @@ public final class KarmaServerUpdater {
     private static void checkAndInstall(String url, Path serverDir) {
         try {
             HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NORMAL).build();
+            if (!"https".equalsIgnoreCase(URI.create(url).getScheme())) throw new IllegalArgumentException("HTTPS required");
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(10))
                     .header("Accept", "application/vnd.github+json")
@@ -60,6 +80,8 @@ public final class KarmaServerUpdater {
             if (tag == null) return;
             String latest = normalize(tag);
             String current = normalize(currentVersion());
+            KarmaDownload.validateVersion(latest);
+            KarmaDownload.validateVersion(current);
             if (latest.isEmpty() || latest.equals(current) || !isNewer(latest, current)) return;
 
             Asset installer = pickAsset(json, "-installer.jar");
@@ -78,11 +100,11 @@ public final class KarmaServerUpdater {
             Path updates = serverDir.resolve("karma-updates");
             Files.createDirectories(updates);
             Path stagedInstaller = updates.resolve(installer.name);
-            download(client, installer.url, stagedInstaller);
+            KarmaDownload.fetch(client, json, installer.url, stagedInstaller, latest, currentDir.resolve("neoforge-" + current + "-installer.jar"), current);
             Path stagedUniversal = null;
             if (universal != null) {
                 stagedUniversal = updates.resolve(universal.name);
-                download(client, universal.url, stagedUniversal);
+                KarmaDownload.fetch(client, json, universal.url, stagedUniversal, latest, currentDir.resolve("neoforge-" + current + "-universal.jar"), current);
             }
 
             Path newDir = serverDir.resolve("libraries").resolve("net").resolve("neoforged").resolve("neoforge").resolve(latest);
@@ -91,6 +113,11 @@ public final class KarmaServerUpdater {
                 Files.copy(stagedUniversal, newDir.resolve("neoforge-" + latest + "-universal.jar"), StandardCopyOption.REPLACE_EXISTING);
             }
 
+            Path failed = updates.resolve("trial/failed");
+            if (Files.exists(failed) && latest.equals(Files.readString(failed))) return;
+            if (Files.exists(updates.resolve("trial/pending"))) return;
+            Files.writeString(updates.resolve("previous-version"), current);
+            net.neoforged.neoforge.internal.KarmaTrial.snapshot(serverDir, latest, launchFiles(serverDir, current));
             Path installLog = updates.resolve("server-install.log");
             boolean ok = runInstaller(serverDir, stagedInstaller, installLog, true);
             if (!ok) {
@@ -119,7 +146,7 @@ public final class KarmaServerUpdater {
             }
             LOGGER.info("Karma update {} installed into {} (current {}). Restart the server to apply.", tag, newDir, current);
         } catch (Exception e) {
-            LOGGER.debug("Karma server update check skipped: {}", e.toString());
+            LOGGER.warn("Karma server update check skipped: {}", e.toString());
         }
     }
 
@@ -136,23 +163,10 @@ public final class KarmaServerUpdater {
         Process p = pb.start();
         boolean finished = p.waitFor(180, TimeUnit.SECONDS);
         if (!finished) {
-            p.destroyForcibly();
+            p.destroyForcibly().waitFor();
             return false;
         }
         return p.exitValue() == 0;
-    }
-
-    private static void download(HttpClient client, String url, Path out) throws Exception {
-        HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofMinutes(2))
-                .header("Accept", "application/octet-stream")
-                .header("User-Agent", "Karma-NeoForge-ServerUpdater")
-                .GET().build();
-        HttpResponse<InputStream> resp = client.send(req, HttpResponse.BodyHandlers.ofInputStream());
-        if (resp.statusCode() < 200 || resp.statusCode() >= 300) throw new IllegalStateException("HTTP " + resp.statusCode());
-        try (InputStream in = resp.body()) {
-            Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
-        }
     }
 
     @Nullable
@@ -165,7 +179,7 @@ public final class KarmaServerUpdater {
             String name = str(a, "name");
             String dl = str(a, "browser_download_url");
             if (name == null || dl == null) continue;
-            if (name.toLowerCase(Locale.ROOT).endsWith(suffix)) return new Asset(name, dl);
+            if (name.matches("[A-Za-z0-9._-]+") && name.toLowerCase(Locale.ROOT).endsWith(suffix)) return new Asset(name, dl);
         }
         return null;
     }

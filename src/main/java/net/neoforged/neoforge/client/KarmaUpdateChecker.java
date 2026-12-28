@@ -13,6 +13,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.logging.LogUtils;
 import java.io.InputStream;
+import net.neoforged.neoforge.internal.KarmaDownload;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -50,17 +51,26 @@ public final class KarmaUpdateChecker {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static final AtomicBoolean CHECKING = new AtomicBoolean(false);
     private static final AtomicBoolean APPLYING = new AtomicBoolean(false);
+    private static volatile JsonObject release;
     private static volatile boolean started;
 
     private KarmaUpdateChecker() {}
 
-    public static void start() {
+    public static void watchStartup(Path root) {
+        Path patch = findPatchJson(root);
+        if (patch == null) return;
+        Path instance = patch.toAbsolutePath().getParent().getParent();
+        net.neoforged.neoforge.internal.KarmaTrial.watch(root, normalize(currentVersion()), List.of(patch, instance.resolve("mmc-pack.json"), instance.resolve("instance.cfg")));
+    }
+
+    public static synchronized void start() {
         if (started) return;
         started = true;
         checkNow();
     }
 
-    public static void checkNow() {
+    public static synchronized void checkNow() {
+        if (APPLYING.get() || RESULT.get().status() == Status.READY) return;
         String url = updateUrl();
         if (url == null) {
             RESULT.set(Result.DISABLED);
@@ -91,7 +101,8 @@ public final class KarmaUpdateChecker {
         return RESULT.get();
     }
 
-    public static void downloadAndApply(Path gameDir) {
+    public static synchronized void downloadAndApply(Path gameDir) {
+        if (CHECKING.get() || RESULT.get().status() == Status.READY) return;
         Result r = RESULT.get();
         if (!r.available()) return;
         if (r.installerUrl() == null && r.universalUrl() == null) {
@@ -105,27 +116,34 @@ public final class KarmaUpdateChecker {
                 HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build();
                 Path updates = gameDir.resolve("karma-updates");
                 Files.createDirectories(updates);
-                Path instFile = null;
-                Path uniFile = null;
-                if (r.installerUrl() != null && r.installerName() != null) {
-                    instFile = updates.resolve(r.installerName());
-                    download(client, r.installerUrl(), instFile);
-                }
-                if (r.universalUrl() != null && r.universalName() != null) {
-                    uniFile = updates.resolve(r.universalName());
-                    download(client, r.universalUrl(), uniFile);
-                }
-                if (instFile == null && uniFile == null) throw new IllegalStateException("no downloaded jar");
-                if (instFile != null) verifyZip(instFile, "version.json");
-                if (uniFile != null) verifyZip(uniFile, null);
                 String currentVer = normalize(currentVersion());
                 String newVer = normalize(r.latest() == null ? "" : r.latest());
                 if (newVer.isEmpty()) throw new IllegalStateException("empty latest version");
                 Path patchJson = findPatchJson(gameDir);
                 Set<Path> bases = findLibraryBases(gameDir, patchJson, currentVer);
+                Path previous = bases.stream().findFirst().map(base -> base.resolve("net/neoforged/neoforge").resolve(currentVer)).orElse(updates);
+                Path instFile = null;
+                Path uniFile = null;
+                if (r.installerUrl() != null && r.installerName() != null) {
+                    instFile = updates.resolve(r.installerName());
+                    KarmaDownload.fetch(client, release, r.installerUrl(), instFile, newVer, previous.resolve("neoforge-" + currentVer + "-installer.jar"), currentVer);
+                }
+                if (r.universalUrl() != null && r.universalName() != null) {
+                    uniFile = updates.resolve(r.universalName());
+                    KarmaDownload.fetch(client, release, r.universalUrl(), uniFile, newVer, previous.resolve("neoforge-" + currentVer + "-universal.jar"), currentVer);
+                }
+                if (instFile == null && uniFile == null) throw new IllegalStateException("no downloaded jar");
+                if (instFile != null) verifyZip(instFile, "version.json");
+                if (uniFile != null) verifyZip(uniFile, null);
                 List<FileOp> ops = new ArrayList<>();
                 Set<Path> deleteCaches = new LinkedHashSet<>();
-                boolean prepared = false;
+                if (patchJson == null || bases.isEmpty()) {
+                    LOGGER.info("Manual installation required: {}", instFile);
+                    APPLYING.set(false);
+                    RESULT.set(r.withStatus(Status.FAILED, "Установщик скачан в karma-updates. Запустите его вручную."));
+                    net.minecraft.client.Minecraft.getInstance().execute(() -> net.minecraft.Util.getPlatform().openFile(updates.toFile()));
+                    return;
+                }
 
                 if (!bases.isEmpty()) {
                     for (Path base : bases) {
@@ -135,7 +153,7 @@ public final class KarmaUpdateChecker {
                         if (uniFile != null) copy(uniFile, versionDir.resolve("neoforge-" + newVer + "-universal.jar"));
                         deleteCaches.add(versionDir.resolve("neoforge-" + newVer + "-client.jar"));
                     }
-                    prepared = true;
+
                 }
 
                 if (patchJson != null && !bases.isEmpty()) {
@@ -153,24 +171,13 @@ public final class KarmaUpdateChecker {
                     }
                 }
 
-                if (!prepared) {
-                    List<FileOp> fallback = new ArrayList<>();
-                    for (Path t : findExactTargets(gameDir, currentVer, "-installer.jar")) {
-                        if (instFile != null) fallback.add(new FileOp(instFile, t));
-                    }
-                    for (Path t : findExactTargets(gameDir, currentVer, "-universal.jar")) {
-                        if (uniFile != null) fallback.add(new FileOp(uniFile, t));
-                    }
-                    if (fallback.isEmpty()) {
-                        RESULT.set(r.withStatus(Status.FAILED, "Не удалось найти jar для замены"));
-                        APPLYING.set(false);
-                        return;
-                    }
-                    ops.addAll(fallback);
-                    prepared = true;
+                net.neoforged.neoforge.internal.KarmaTrial.snapshot(gameDir, newVer, ops.stream().map(FileOp::target).toList());
+                try {
+                    writeApplyScript(gameDir, updates, ops, deleteCaches);
+                } catch (Exception failure) {
+                    net.neoforged.neoforge.internal.KarmaTrial.confirm(gameDir, newVer);
+                    throw failure;
                 }
-
-                writeApplyScript(gameDir, updates, ops, deleteCaches);
                 RESULT.set(r.withStatus(Status.READY, "Обновление загружено"));
                 LOGGER.info("Karma update {} downloaded; prepared apply on exit (roots={}, ops={}, current={})", r.latest(), bases.size(), ops.size(), currentVer);
             } catch (Exception e) {
@@ -197,9 +204,10 @@ public final class KarmaUpdateChecker {
 
     private static void check(String url) {
         try {
-            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NORMAL).build();
+            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).followRedirects(HttpClient.Redirect.NORMAL).build();
+            if (!"https".equalsIgnoreCase(URI.create(url).getScheme())) throw new IllegalArgumentException("HTTPS required");
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(Duration.ofSeconds(8))
+                    .timeout(Duration.ofSeconds(5))
                     .header("Accept", "application/vnd.github+json")
                     .header("User-Agent", "Karma-NeoForge-UpdateChecker")
                     .GET().build();
@@ -219,10 +227,14 @@ public final class KarmaUpdateChecker {
             }
             String latest = normalize(tag);
             String current = normalize(currentVersion());
+            KarmaDownload.validateVersion(latest);
+            KarmaDownload.validateVersion(current);
             String releaseUrl = html != null && !html.isBlank() ? html : "https://github.com/leftymods/Karma-NeoForge/releases";
             if (!latest.isEmpty() && !latest.equals(current) && isNewer(latest, current)) {
                 Asset inst = pickAsset(json, "-installer.jar");
                 Asset uni = pickAsset(json, "-universal.jar");
+                if (inst == null || uni == null) throw new IllegalStateException("Incomplete release");
+                release = json;
                 RESULT.set(new Result(true, tag, releaseUrl,
                         inst != null ? inst.name : null, inst != null ? inst.url : null,
                         uni != null ? uni.name : null, uni != null ? uni.url : null,
@@ -243,25 +255,6 @@ public final class KarmaUpdateChecker {
     private static void failCheck() {
         RESULT.set(new Result(false, null, "https://github.com/leftymods/Karma-NeoForge/releases",
                 null, null, null, null, Status.CHECK_FAILED, "Не удалось проверить обновления"));
-    }
-
-    private static void download(HttpClient client, String url, Path out) throws Exception {
-        HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofMinutes(3))
-                .header("Accept", "application/octet-stream")
-                .header("User-Agent", "Karma-NeoForge-UpdateChecker")
-                .GET().build();
-        HttpResponse<InputStream> resp = client.send(req, HttpResponse.BodyHandlers.ofInputStream());
-        if (resp.statusCode() < 200 || resp.statusCode() >= 300) throw new IllegalStateException("HTTP " + resp.statusCode());
-        long expected = resp.headers().firstValueAsLong("Content-Length").orElse(-1L);
-        try (InputStream in = resp.body()) {
-            Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
-        }
-        long actual = Files.size(out);
-        if (actual <= 0 || expected >= 0 && actual != expected) {
-            Files.deleteIfExists(out);
-            throw new IllegalStateException("Неполная загрузка " + out.getFileName() + " (" + actual + "/" + expected + ")");
-        }
     }
 
     private static Set<Path> findLibraryBases(Path gameDir, @Nullable Path patchJson, String currentVer) {
@@ -308,32 +301,6 @@ public final class KarmaUpdateChecker {
             int idx = normalized.toLowerCase(Locale.ROOT).indexOf("/net/neoforged/neoforge/");
             if (idx > 0) out.add(Path.of(normalized.substring(0, idx)));
         } catch (Exception ignored) {}
-    }
-
-    private static List<Path> findExactTargets(Path gameDir, String currentVer, String suffix) {
-        List<Path> out = new ArrayList<>();
-        if (currentVer.isEmpty()) return out;
-        Set<Path> roots = new LinkedHashSet<>();
-        Path cursor = gameDir.toAbsolutePath().normalize();
-        for (int i = 0; i < 5 && cursor != null; i++) {
-            roots.add(cursor.resolve("libraries"));
-            roots.add(cursor.resolve("custom-libraries"));
-            cursor = cursor.getParent();
-        }
-        for (Path root : roots) {
-            Path dir = root.resolve("net").resolve("neoforged").resolve("neoforge").resolve(currentVer);
-            if (!Files.isDirectory(dir)) continue;
-            try (var stream = Files.list(dir)) {
-                stream.filter(Files::isRegularFile).forEach(p -> {
-                    String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
-                    if (n.equals("neoforge-" + currentVer.toLowerCase(Locale.ROOT) + suffix)) {
-                        Path normalized = p.toAbsolutePath().normalize();
-                        if (!out.contains(normalized)) out.add(normalized);
-                    }
-                });
-            } catch (Exception ignored) {}
-        }
-        return out;
     }
 
     private static void preparePatchJson(Path patchJson, Path updates, @Nullable Path instFile, @Nullable Path uniFile,
@@ -694,7 +661,7 @@ public final class KarmaUpdateChecker {
             String name = str(a, "name");
             String dl = str(a, "browser_download_url");
             if (name == null || dl == null) continue;
-            if (name.toLowerCase(Locale.ROOT).endsWith(suffix)) return new Asset(name, dl);
+            if (name.matches("[A-Za-z0-9._-]+") && name.toLowerCase(Locale.ROOT).endsWith(suffix)) return new Asset(name, dl);
         }
         return null;
     }

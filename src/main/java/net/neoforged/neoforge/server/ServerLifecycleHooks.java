@@ -92,6 +92,7 @@ public class ServerLifecycleHooks {
     }
 
     public static void handleServerAboutToStart(final MinecraftServer server) {
+        if (FMLEnvironment.dist.isDedicatedServer()) KarmaServerUpdater.watchStartup(server);
         currentServer = server;
         // on the dedi server we need to force the stuff to setup properly
         LogicalSidedProvider.setServer(() -> server);

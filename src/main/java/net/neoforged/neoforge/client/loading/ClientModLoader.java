@@ -54,6 +54,8 @@ public class ClientModLoader extends CommonModLoader {
         ImmediateWindowHandler.updateProgress("Loading mods");
         loading = true;
         ClientModLoader.mc = minecraft;
+        net.neoforged.neoforge.client.KarmaUpdateChecker.watchStartup(minecraft.gameDirectory.toPath());
+        net.neoforged.neoforge.client.KarmaUpdateChecker.start();
         LogicalSidedProvider.setClient(() -> minecraft);
         LanguageHook.loadBuiltinLanguages();
         try {
@@ -128,6 +130,7 @@ public class ClientModLoader extends CommonModLoader {
 
         // We can finally start the game eventbus up
         NeoForge.EVENT_BUS.start();
+        net.neoforged.neoforge.internal.KarmaTrial.confirm(mc.gameDirectory.toPath(), net.neoforged.fml.loading.FMLLoader.versionInfo().neoForgeVersion());
 
         if (!warnings.isEmpty()) {
             if (showWarnings) {
