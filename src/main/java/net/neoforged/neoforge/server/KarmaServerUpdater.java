@@ -54,13 +54,18 @@ public final class KarmaServerUpdater {
     }
 
     public static void start(MinecraftServer server) {
-        net.neoforged.neoforge.internal.KarmaTrial.confirm(server.getServerDirectory(), normalize(currentVersion()));
+        net.neoforged.neoforge.internal.KarmaTrial.markReady();
         if (started) return;
         started = true;
         String url = System.getProperty("karma.updateUrl", DEFAULT_URL);
         if (url.isBlank() || "off".equalsIgnoreCase(url) || "false".equalsIgnoreCase(url)) return;
         Path serverDir = server.getServerDirectory().toAbsolutePath().normalize();
         CompletableFuture.runAsync(() -> checkAndInstall(url, serverDir));
+    }
+
+    static void confirmOnShutdown(MinecraftServer server) {
+        Path root = server.getServerDirectory();
+        net.neoforged.neoforge.internal.KarmaTrial.confirmOnShutdown(root, normalize(currentVersion()));
     }
 
     private static void checkAndInstall(String url, Path serverDir) {
@@ -72,7 +77,7 @@ public final class KarmaServerUpdater {
                     .header("Accept", "application/vnd.github+json")
                     .header("User-Agent", "Karma-NeoForge-ServerUpdater")
                     .GET().build();
-            HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> resp = KarmaDownload.sendWithRetry(client, req, HttpResponse.BodyHandlers::ofString);
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) return;
             JsonObject json = JsonParser.parseString(resp.body()).getAsJsonObject();
             String tag = str(json, "tag_name");
@@ -99,6 +104,10 @@ public final class KarmaServerUpdater {
 
             Path updates = serverDir.resolve("karma-updates");
             Files.createDirectories(updates);
+            Path failed = updates.resolve("trial/failed");
+            if (Files.exists(failed) && latest.equals(Files.readString(failed))) return;
+            if (Files.exists(updates.resolve("trial/pending"))) return;
+
             Path stagedInstaller = updates.resolve(installer.name);
             KarmaDownload.fetch(client, json, installer.url, stagedInstaller, latest, currentDir.resolve("neoforge-" + current + "-installer.jar"), current, (phase, label, fraction) -> {});
             Path stagedUniversal = null;
@@ -113,9 +122,6 @@ public final class KarmaServerUpdater {
                 Files.copy(stagedUniversal, newDir.resolve("neoforge-" + latest + "-universal.jar"), StandardCopyOption.REPLACE_EXISTING);
             }
 
-            Path failed = updates.resolve("trial/failed");
-            if (Files.exists(failed) && latest.equals(Files.readString(failed))) return;
-            if (Files.exists(updates.resolve("trial/pending"))) return;
             Files.writeString(updates.resolve("previous-version"), current);
             net.neoforged.neoforge.internal.KarmaTrial.snapshot(serverDir, latest, launchFiles(serverDir, current));
             Path installLog = updates.resolve("server-install.log");
@@ -126,6 +132,8 @@ public final class KarmaServerUpdater {
             }
             Path installedServerJar = newDir.resolve("neoforge-" + latest + "-server.jar");
             if (!ok || !Files.isRegularFile(installedServerJar)) {
+                net.neoforged.neoforge.internal.KarmaTrial.confirm(serverDir, latest);
+                Files.deleteIfExists(updates.resolve("previous-version"));
                 LOGGER.warn("Karma update {} install failed (exit/log: {}). Staged files kept in {}", tag, installLog, updates);
                 return;
             }

@@ -53,6 +53,7 @@ public final class KarmaUpdateChecker {
     private static final AtomicBoolean APPLYING = new AtomicBoolean(false);
     private static volatile JsonObject release;
     private static volatile boolean started;
+    private static final AtomicBoolean SHUTDOWN_HOOK = new AtomicBoolean(false);
     private static final java.util.concurrent.atomic.AtomicReference<Progress> PROGRESS = new java.util.concurrent.atomic.AtomicReference<>(Progress.NONE);
 
     private KarmaUpdateChecker() {}
@@ -62,6 +63,10 @@ public final class KarmaUpdateChecker {
         if (patch == null) return;
         Path instance = patch.toAbsolutePath().getParent().getParent();
         net.neoforged.neoforge.internal.KarmaTrial.watch(root, normalize(currentVersion()), List.of(patch, instance.resolve("mmc-pack.json"), instance.resolve("instance.cfg")));
+        if (SHUTDOWN_HOOK.compareAndSet(false, true)) {
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.GameShuttingDownEvent event) ->
+                    net.neoforged.neoforge.internal.KarmaTrial.confirmOnShutdown(root, normalize(currentVersion())));
+        }
     }
 
     public static synchronized void start() {
@@ -111,6 +116,16 @@ public final class KarmaUpdateChecker {
         static final Progress NONE = new Progress("", "", 0f);
     }
 
+    public static synchronized void retry(Path gameDir) {
+        if (APPLYING.get()) return;
+        Result r = RESULT.get();
+        if (r.available() && r.status() != Status.READY && r.status() != Status.DOWNLOADING && r.status() != Status.CHECKING) {
+            downloadAndApply(gameDir);
+        } else if (r.status() != Status.READY && r.status() != Status.DOWNLOADING && r.status() != Status.CHECKING) {
+            checkNow();
+        }
+    }
+
     public static synchronized void downloadAndApply(Path gameDir) {
         if (CHECKING.get() || RESULT.get().status() == Status.READY) return;
         Result r = RESULT.get();
@@ -141,13 +156,21 @@ public final class KarmaUpdateChecker {
                 Path previous = bases.stream().findFirst().map(base -> base.resolve("net/neoforged/neoforge").resolve(currentVer)).orElse(updates);
                 Path instFile = null;
                 Path uniFile = null;
+                long instWeight = r.installerName() != null ? assetWeight(r.installerName(), currentVer) : 0;
+                long uniWeight = r.universalName() != null ? assetWeight(r.universalName(), currentVer) : 0;
+                long totalWeight = instWeight + uniWeight;
+                long doneWeight = 0;
                 if (r.installerUrl() != null && r.installerName() != null) {
                     instFile = updates.resolve(r.installerName());
-                    KarmaDownload.fetch(client, release, r.installerUrl(), instFile, newVer, previous.resolve("neoforge-" + currentVer + "-installer.jar"), currentVer, progress);
+                    fetchWeighted(progress, doneWeight, instWeight, totalWeight, client, release, r.installerUrl(), instFile, newVer,
+                            previous.resolve("neoforge-" + currentVer + "-installer.jar"), currentVer);
+                    doneWeight += instWeight;
                 }
                 if (r.universalUrl() != null && r.universalName() != null) {
                     uniFile = updates.resolve(r.universalName());
-                    KarmaDownload.fetch(client, release, r.universalUrl(), uniFile, newVer, previous.resolve("neoforge-" + currentVer + "-universal.jar"), currentVer, progress);
+                    fetchWeighted(progress, doneWeight, uniWeight, totalWeight, client, release, r.universalUrl(), uniFile, newVer,
+                            previous.resolve("neoforge-" + currentVer + "-universal.jar"), currentVer);
+                    doneWeight += uniWeight;
                 }
                 if (instFile == null && uniFile == null) throw new IllegalStateException("no downloaded jar");
                 if (instFile != null) verifyZip(instFile, "version.json");
@@ -208,6 +231,35 @@ public final class KarmaUpdateChecker {
         });
     }
 
+    private static long assetWeight(String name, String currentVer) {
+        JsonObject rel = release;
+        if (rel == null || !rel.has("assets") || !rel.get("assets").isJsonArray()) return 0;
+        long full = 0;
+        long delta = 0;
+        String deltaName = name + ".from-" + currentVer + ".kdl";
+        for (JsonElement el : rel.getAsJsonArray("assets")) {
+            if (!el.isJsonObject()) continue;
+            JsonObject a = el.getAsJsonObject();
+            String n = str(a, "name");
+            if (name.equals(n) && a.has("size")) full = a.get("size").getAsLong();
+            else if (deltaName.equals(n) && a.has("size")) delta = a.get("size").getAsLong();
+        }
+        return delta > 0 && delta < full ? delta : full;
+    }
+
+    private static void fetchWeighted(KarmaDownload.Progress sink, long baseDone, long weight, long total,
+            HttpClient client, JsonObject releaseJson, String url, Path target, String version, Path base, String current) throws Exception {
+        KarmaDownload.Progress wrapped = (phase, label, fraction) -> {
+            float mapped = fraction;
+            if (total > 0 && weight > 0) {
+                double local = "apply".equals(phase) ? 0.5 + 0.5 * fraction : fraction;
+                mapped = (float) ((baseDone + local * weight) / total);
+            }
+            sink.update(phase, label, Math.max(0f, Math.min(1f, mapped)));
+        };
+        KarmaDownload.fetch(client, releaseJson, url, target, version, base, current, wrapped);
+    }
+
     private static void verifyZip(Path file, @Nullable String requiredEntry) throws Exception {
         if (!Files.isRegularFile(file) || Files.size(file) == 0) {
             throw new IllegalStateException("Скачанный файл пустой: " + file.getFileName());
@@ -231,25 +283,7 @@ public final class KarmaUpdateChecker {
                     .header("Accept", "application/vnd.github+json")
                     .header("User-Agent", "Karma-NeoForge-UpdateChecker")
                     .GET().build();
-            HttpResponse<String> resp = null;
-            java.io.IOException lastError = null;
-            for (int attempt = 1; attempt <= 3; attempt++) {
-                try {
-                    resp = client.send(req, HttpResponse.BodyHandlers.ofString());
-                    break;
-                } catch (java.io.IOException e) {
-                    lastError = e;
-                    if (attempt < 3) {
-                        try {
-                            Thread.sleep(300L * attempt);
-                        } catch (InterruptedException interrupted) {
-                            Thread.currentThread().interrupt();
-                            throw interrupted;
-                        }
-                    }
-                }
-            }
-            if (resp == null) throw lastError;
+            HttpResponse<String> resp = KarmaDownload.sendWithRetry(client, req, HttpResponse.BodyHandlers::ofString);
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 LOGGER.debug("Karma update check failed: HTTP {}", resp.statusCode());
                 failCheck();

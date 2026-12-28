@@ -38,7 +38,7 @@ public class KarmaUpdateScreen extends Screen {
         this.clearWidgets();
         var result = KarmaUpdateChecker.result();
         int y = this.height / 2 + 40;
-        if (result.status() == KarmaUpdateChecker.Status.DOWNLOADING) {
+        if (result.status() == KarmaUpdateChecker.Status.DOWNLOADING || result.status() == KarmaUpdateChecker.Status.CHECKING) {
             return; // progress only, buttons appear when done
         }
         if (result.status() == KarmaUpdateChecker.Status.READY) {
@@ -46,7 +46,7 @@ public class KarmaUpdateScreen extends Screen {
             this.secondary = Button.builder(Component.literal("Позже"), b -> this.onClose()).bounds(this.width / 2 + 5, y, 150, 20).build();
         } else if (result.status() == KarmaUpdateChecker.Status.FAILED) {
             this.primary = Button.builder(Component.literal("Повторить"), b -> {
-                KarmaUpdateChecker.checkNow();
+                KarmaUpdateChecker.retry(this.minecraft.gameDirectory.toPath());
                 this.rebuild();
             }).bounds(this.width / 2 - 155, y, 150, 20).build();
             this.secondary = Button.builder(Component.literal("Закрыть"), b -> this.onClose()).bounds(this.width / 2 + 5, y, 150, 20).build();
@@ -85,7 +85,9 @@ public class KarmaUpdateScreen extends Screen {
         graphics.drawCenteredString(this.font, this.title, cx, y, 0xFFFFFF);
         y += 20;
         String latest = result.latest() == null ? "" : result.latest();
-        if (result.status() == KarmaUpdateChecker.Status.DOWNLOADING) {
+        if (result.status() == KarmaUpdateChecker.Status.CHECKING) {
+            graphics.drawCenteredString(this.font, Component.literal("Проверка обновлений...").withStyle(ChatFormatting.GRAY), cx, y, 0xFFFFFF);
+        } else if (result.status() == KarmaUpdateChecker.Status.DOWNLOADING) {
             graphics.drawCenteredString(this.font, Component.literal("Загрузка " + latest).withStyle(ChatFormatting.GRAY), cx, y, 0xFFFFFF);
             y += 28;
             drawBar(graphics, cx, y, progress);

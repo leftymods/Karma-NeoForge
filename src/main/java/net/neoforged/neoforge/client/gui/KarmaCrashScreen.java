@@ -38,6 +38,7 @@ public class KarmaCrashScreen extends Screen {
 
     public KarmaCrashScreen(CrashReport report, @Nullable Path savedFile) {
         super(Component.literal("Произошла ошибка"));
+        net.neoforged.neoforge.internal.KarmaTrial.markCrashed();
         this.report = report;
         this.savedFile = savedFile;
         this.titleLine = report.getTitle() != null ? report.getTitle() : "Непредвиденная ошибка";

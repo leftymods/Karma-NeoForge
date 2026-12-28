@@ -120,6 +120,7 @@ public class ServerLifecycleHooks {
     }
 
     public static void handleServerStopping(final MinecraftServer server) {
+        if (FMLEnvironment.dist.isDedicatedServer()) KarmaServerUpdater.confirmOnShutdown(server);
         NeoForge.EVENT_BUS.post(new ServerStoppingEvent(server));
     }
 

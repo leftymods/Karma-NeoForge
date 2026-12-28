@@ -130,7 +130,7 @@ public class ClientModLoader extends CommonModLoader {
 
         // We can finally start the game eventbus up
         NeoForge.EVENT_BUS.start();
-        net.neoforged.neoforge.internal.KarmaTrial.confirm(mc.gameDirectory.toPath(), net.neoforged.fml.loading.FMLLoader.versionInfo().neoForgeVersion());
+        net.neoforged.neoforge.internal.KarmaTrial.markReady();
 
         if (!warnings.isEmpty()) {
             if (showWarnings) {

@@ -80,6 +80,7 @@ public final class KarmaDownload {
         for (var element : release.getAsJsonArray("assets")) {
             var asset = element.getAsJsonObject();
             if (!name.equals(asset.get("name").getAsString()) || !url.equals(asset.get("browser_download_url").getAsString())) continue;
+            if (!hasDigest(asset)) throw new IOException("Missing asset digest");
             String digest = asset.get("digest").getAsString();
             long size = asset.get("size").getAsLong();
             Path tmp = Files.createTempFile(target.getParent(), "karma-", ".part");
@@ -93,7 +94,7 @@ public final class KarmaDownload {
                         try {
                             URI source = URI.create(delta.get("browser_download_url").getAsString());
                             long deltaSize = delta.get("size").getAsLong();
-                            if (!"https".equalsIgnoreCase(source.getScheme()) || deltaSize >= size) break;
+                            if (!"https".equalsIgnoreCase(source.getScheme()) || deltaSize <= 0 || deltaSize >= size) break;
                             progress.update("delta", "Загрузка изменений " + name, 0f);
                             var get = HttpRequest.newBuilder(source).timeout(Duration.ofMinutes(2)).build();
                             var response = sendWithRetry(client, get, () -> info -> new CountingBodySubscriber(patch, deltaSize, f -> progress.update("delta", "Загрузка изменений " + name, (float) f)));
@@ -138,7 +139,7 @@ public final class KarmaDownload {
             if (curParts.length != 3 || tgtParts.length != 3 || !curParts[0].equals(tgtParts[0]) || !curParts[1].equals(tgtParts[1])) return false;
             int cur = Integer.parseInt(curParts[2]);
             int tgt = Integer.parseInt(tgtParts[2]);
-            if (tgt <= cur || tgt - cur > MAX_CHAIN_STEPS) return false;
+            if (tgt <= cur || tgt - cur > MAX_CHAIN_STEPS || tgt - cur < 2) return false;
             String prefix = curParts[0] + "." + curParts[1] + ".";
             List<JsonObject> stepDeltas = new ArrayList<>();
             List<JsonObject> stepFulls = new ArrayList<>();
@@ -236,7 +237,7 @@ public final class KarmaDownload {
         }
     }
 
-    private static <T> HttpResponse<T> sendWithRetry(HttpClient client, HttpRequest request, Supplier<HttpResponse.BodyHandler<T>> handler)
+    public static <T> HttpResponse<T> sendWithRetry(HttpClient client, HttpRequest request, Supplier<HttpResponse.BodyHandler<T>> handler)
             throws IOException, InterruptedException {
         IOException last = null;
         for (int attempt = 1; attempt <= 3; attempt++) {
