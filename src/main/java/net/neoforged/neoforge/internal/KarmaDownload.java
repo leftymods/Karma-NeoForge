@@ -26,6 +26,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Flow;
 import java.util.function.DoubleConsumer;
+import java.util.function.Supplier;
 import java.util.zip.ZipFile;
 
 public final class KarmaDownload {
@@ -95,7 +96,7 @@ public final class KarmaDownload {
                             if (!"https".equalsIgnoreCase(source.getScheme()) || deltaSize >= size) break;
                             progress.update("delta", "Загрузка изменений " + name, 0f);
                             var get = HttpRequest.newBuilder(source).timeout(Duration.ofMinutes(2)).build();
-                            var response = client.send(get, info -> new CountingBodySubscriber(patch, deltaSize, f -> progress.update("delta", "Загрузка изменений " + name, (float) f)));
+                            var response = sendWithRetry(client, get, () -> info -> new CountingBodySubscriber(patch, deltaSize, f -> progress.update("delta", "Загрузка изменений " + name, (float) f)));
                             if (response.statusCode() != 200) break;
                             progress.update("apply", "Применение изменений " + name, 0f);
                             KarmaDelta.apply(base, patch, tmp, size, f -> progress.update("apply", "Применение изменений " + name, (float) f));
@@ -113,7 +114,7 @@ public final class KarmaDownload {
                 }
                 progress.update("download", "Загрузка " + name, 0f);
                 var request = HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(3)).build();
-                var response = client.send(request, info -> new CountingBodySubscriber(tmp, size, f -> progress.update("download", "Загрузка " + name, (float) f)));
+                var response = sendWithRetry(client, request, () -> info -> new CountingBodySubscriber(tmp, size, f -> progress.update("download", "Загрузка " + name, (float) f)));
                 if (response.statusCode() != 200) throw new IOException("HTTP " + response.statusCode());
                 verify(tmp, digest, size, version, name.endsWith("-installer.jar"));
                 Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -184,7 +185,7 @@ public final class KarmaDownload {
                         long total = totalDelta;
                         progress.update("delta", "Загрузка " + label, (float) baseDone / total);
                         var get = HttpRequest.newBuilder(source).timeout(Duration.ofMinutes(2)).build();
-                        var response = client.send(get, info -> new CountingBodySubscriber(patch, deltaSize,
+                        var response = sendWithRetry(client, get, () -> info -> new CountingBodySubscriber(patch, deltaSize,
                                 f -> progress.update("delta", "Загрузка " + label, (float) ((baseDone + f * deltaSize) / total))));
                         if (response.statusCode() != 200) return false;
                         progress.update("apply", label, (float) baseDone / total);
@@ -213,21 +214,47 @@ public final class KarmaDownload {
     }
 
     private static JsonObject fetchRelease(HttpClient client, String version, JsonObject latestRelease) {
-        String base = releasesBase(latestRelease);
-        return RELEASE_CACHE.computeIfAbsent(base + version, key -> {
+        String key = releasesBase(latestRelease) + version;
+        JsonObject cached = RELEASE_CACHE.get(key);
+        if (cached != null) return cached;
+        try {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(key))
+                    .timeout(Duration.ofSeconds(8))
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "Karma-NeoForge-UpdateChecker")
+                    .GET().build();
+            HttpResponse<String> resp = sendWithRetry(client, req, HttpResponse.BodyHandlers::ofString);
+            if (resp.statusCode() != 200) return null;
+            JsonObject parsed = JsonParser.parseString(resp.body()).getAsJsonObject();
+            RELEASE_CACHE.put(key, parsed);
+            return parsed;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static <T> HttpResponse<T> sendWithRetry(HttpClient client, HttpRequest request, Supplier<HttpResponse.BodyHandler<T>> handler)
+            throws IOException, InterruptedException {
+        IOException last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
             try {
-                HttpRequest req = HttpRequest.newBuilder(URI.create(key))
-                        .timeout(Duration.ofSeconds(8))
-                        .header("Accept", "application/vnd.github+json")
-                        .header("User-Agent", "Karma-NeoForge-UpdateChecker")
-                        .GET().build();
-                HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
-                if (resp.statusCode() != 200) return null;
-                return JsonParser.parseString(resp.body()).getAsJsonObject();
-            } catch (Exception e) {
-                return null;
+                return client.send(request, handler.get());
+            } catch (IOException e) {
+                last = e;
+                if (attempt < 3) {
+                    try {
+                        Thread.sleep(300L * attempt);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw interrupted;
+                    }
+                }
             }
-        });
+        }
+        throw last;
     }
 
     private static String releasesBase(JsonObject release) {

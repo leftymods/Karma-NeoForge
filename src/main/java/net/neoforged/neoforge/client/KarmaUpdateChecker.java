@@ -231,7 +231,25 @@ public final class KarmaUpdateChecker {
                     .header("Accept", "application/vnd.github+json")
                     .header("User-Agent", "Karma-NeoForge-UpdateChecker")
                     .GET().build();
-            HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> resp = null;
+            java.io.IOException lastError = null;
+            for (int attempt = 1; attempt <= 3; attempt++) {
+                try {
+                    resp = client.send(req, HttpResponse.BodyHandlers.ofString());
+                    break;
+                } catch (java.io.IOException e) {
+                    lastError = e;
+                    if (attempt < 3) {
+                        try {
+                            Thread.sleep(300L * attempt);
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw interrupted;
+                        }
+                    }
+                }
+            }
+            if (resp == null) throw lastError;
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 LOGGER.debug("Karma update check failed: HTTP {}", resp.statusCode());
                 failCheck();
