@@ -230,7 +230,7 @@
          float f = this.level.effects().getCloudHeight();
          if (!Float.isNaN(f)) {
              float f1 = 12.0F;
-@@ -1919,23 +_,32 @@
+@@ -1919,23 +_,35 @@
          BlockPos blockpos = p_194371_.getBlockPosition();
          List<SectionRenderDispatcher.RenderSection> list = Lists.newArrayList();
  
@@ -250,8 +250,13 @@
                  boolean flag = false;
 -                if (this.minecraft.options.prioritizeChunkUpdates().get() == PrioritizeChunkUpdates.NEARBY) {
 +                if (priority == PrioritizeChunkUpdates.NEARBY) {
-                     BlockPos blockpos1 = sectionrenderdispatcher$rendersection.getOrigin().offset(8, 8, 8);
-                     flag = blockpos1.distSqr(blockpos) < 768.0 || sectionrenderdispatcher$rendersection.isDirtyFromPlayer();
+-                    BlockPos blockpos1 = sectionrenderdispatcher$rendersection.getOrigin().offset(8, 8, 8);
+-                    flag = blockpos1.distSqr(blockpos) < 768.0 || sectionrenderdispatcher$rendersection.isDirtyFromPlayer();
++                    BlockPos origin = sectionrenderdispatcher$rendersection.getOrigin();
++                    double dx = origin.getX() + 8 - blockpos.getX();
++                    double dy = origin.getY() + 8 - blockpos.getY();
++                    double dz = origin.getZ() + 8 - blockpos.getZ();
++                    flag = dx * dx + dy * dy + dz * dz < 768.0 || sectionrenderdispatcher$rendersection.isDirtyFromPlayer();
 -                } else if (this.minecraft.options.prioritizeChunkUpdates().get() == PrioritizeChunkUpdates.PLAYER_AFFECTED) {
 +                } else if (priority == PrioritizeChunkUpdates.PLAYER_AFFECTED) {
                      flag = sectionrenderdispatcher$rendersection.isDirtyFromPlayer();

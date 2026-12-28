@@ -42,7 +42,7 @@ public class KarmaUpdateScreen extends Screen {
             return; // progress only, buttons appear when done
         }
         if (result.status() == KarmaUpdateChecker.Status.READY) {
-            this.primary = Button.builder(Component.literal("Перезапустить игру"), b -> this.minecraft.stop()).bounds(this.width / 2 - 155, y, 150, 20).build();
+            this.primary = Button.builder(Component.literal("Выйти и установить"), b -> this.minecraft.stop()).bounds(this.width / 2 - 155, y, 150, 20).build();
             this.secondary = Button.builder(Component.literal("Позже"), b -> this.onClose()).bounds(this.width / 2 + 5, y, 150, 20).build();
         } else if (result.status() == KarmaUpdateChecker.Status.FAILED) {
             this.primary = Button.builder(Component.literal("Повторить"), b -> {
@@ -97,9 +97,9 @@ public class KarmaUpdateScreen extends Screen {
             int percent = Math.round(progress.fraction() * 100);
             graphics.drawCenteredString(this.font, Component.literal(percent + "%").withStyle(ChatFormatting.DARK_GRAY), cx, y, 0xFFFFFF);
         } else if (result.status() == KarmaUpdateChecker.Status.READY) {
-            graphics.drawCenteredString(this.font, Component.literal("Karma " + latest + " установлена").withStyle(ChatFormatting.GREEN), cx, y, 0xFFFFFF);
+            graphics.drawCenteredString(this.font, Component.literal("Karma " + latest + " загружена").withStyle(ChatFormatting.GREEN), cx, y, 0xFFFFFF);
             y += 12;
-            graphics.drawCenteredString(this.font, Component.literal("Перезапустите игру, чтобы применить.").withStyle(ChatFormatting.GRAY), cx, y, 0xA0A0A0);
+            graphics.drawCenteredString(this.font, Component.literal("После выхода запустите игру снова.").withStyle(ChatFormatting.GRAY), cx, y, 0xA0A0A0);
         } else if (result.status() == KarmaUpdateChecker.Status.FAILED) {
             graphics.drawCenteredString(this.font, Component.literal("Не удалось загрузить обновление").withStyle(ChatFormatting.RED), cx, y, 0xFFFFFF);
             y += 12;
@@ -109,7 +109,7 @@ public class KarmaUpdateScreen extends Screen {
         } else {
             graphics.drawCenteredString(this.font, Component.literal("Доступна Karma " + latest).withStyle(ChatFormatting.WHITE), cx, y, 0xFFFFFF);
             y += 12;
-            graphics.drawCenteredString(this.font, Component.literal("Скачиваются только изменённые части файлов.").withStyle(ChatFormatting.GRAY), cx, y, 0xA0A0A0);
+            graphics.drawCenteredString(this.font, Component.literal("Если дельта недоступна, скачаем полный файл.").withStyle(ChatFormatting.GRAY), cx, y, 0xA0A0A0);
             y += 12;
             graphics.drawCenteredString(this.font, Component.literal("Изменения вступят в силу после перезапуска.").withStyle(ChatFormatting.GRAY), cx, y, 0xA0A0A0);
         }
