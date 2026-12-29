@@ -4,16 +4,29 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.awt.BorderLayout;
+import java.awt.GraphicsEnvironment;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import javax.swing.BorderFactory;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JProgressBar;
+import javax.swing.SwingUtilities;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -66,20 +79,28 @@ public final class KarmaClientDefaults {
             Path customLibs = instanceRoot.resolve("custom-libraries");
             Path edTarget = customLibs.resolve(ED_REL);
             Path installer = customLibs.resolve("net/neoforged/neoforge").resolve(version).resolve("neoforge-" + version + "-installer.jar");
-            if (!Files.isRegularFile(edTarget) && Files.isRegularFile(installer)) {
-                try (JarFile jar = new JarFile(installer.toFile())) {
-                    JarEntry entry = jar.getJarEntry("maven/" + ED_REL);
-                    if (entry != null) {
-                        Files.createDirectories(edTarget.getParent());
-                        Path tmp = Files.createTempFile(edTarget.getParent(), "karma-ed-", ".tmp");
-                        try (InputStream in = jar.getInputStream(entry)) {
-                            Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
-                            Files.move(tmp, edTarget, StandardCopyOption.REPLACE_EXISTING);
-                        } finally {
-                            Files.deleteIfExists(tmp);
+            if (!Files.isRegularFile(edTarget)) {
+                JDialog dialog = showDownloadDialog("Karma NeoForge", "Скачиваю библиотеки...");
+                try {
+                    boolean downloaded = downloadFromGitHub(version, edTarget);
+                    if (!downloaded && Files.isRegularFile(installer)) {
+                        try (JarFile jar = new JarFile(installer.toFile())) {
+                            JarEntry entry = jar.getJarEntry("maven/" + ED_REL);
+                            if (entry != null) {
+                                Files.createDirectories(edTarget.getParent());
+                                Path tmp = Files.createTempFile(edTarget.getParent(), "karma-ed-", ".tmp");
+                                try (InputStream in = jar.getInputStream(entry)) {
+                                    Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+                                    Files.move(tmp, edTarget, StandardCopyOption.REPLACE_EXISTING);
+                                } finally {
+                                    Files.deleteIfExists(tmp);
+                                }
+                                LOGGER.info("Extracted {} from local installer fallback {}", ED_REL, installer.getFileName());
+                            }
                         }
-                        LOGGER.info("Self-installed {} from local installer {}", ED_REL, installer.getFileName());
                     }
+                } finally {
+                    closeDialog(dialog);
                 }
             }
             if (!Files.isRegularFile(edTarget)) return;
@@ -130,6 +151,69 @@ public final class KarmaClientDefaults {
             }
         }
         return changed;
+    }
+
+    private static boolean downloadFromGitHub(String version, Path target) {
+        String url = "https://github.com/leftymods/Karma-NeoForge/releases/download/v" + version + "/earlydisplay-4.0.45-karma.jar";
+        try {
+            Files.createDirectories(target.getParent());
+            Path tmp = Files.createTempFile(target.getParent(), "karma-ed-dl-", ".tmp");
+            try {
+                HttpClient client = HttpClient.newBuilder()
+                        .followRedirects(HttpClient.Redirect.NORMAL)
+                        .connectTimeout(Duration.ofSeconds(15))
+                        .build();
+                HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                        .timeout(Duration.ofSeconds(45))
+                        .header("User-Agent", "Karma-NeoForge/" + version)
+                        .GET()
+                        .build();
+                HttpResponse<Path> resp = client.send(req, HttpResponse.BodyHandlers.ofFile(tmp));
+                if (resp.statusCode() == 200 && Files.size(tmp) > 100_000) {
+                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                    LOGGER.info("Downloaded {} from GitHub ({} bytes)", ED_REL, Files.size(target));
+                    return true;
+                }
+                LOGGER.warn("GitHub library download returned HTTP {} for {}", resp.statusCode(), url);
+            } finally {
+                Files.deleteIfExists(tmp);
+            }
+        } catch (Exception e) {
+            LOGGER.warn("Failed to download {} from GitHub: {}", url, e.getMessage());
+        }
+        return false;
+    }
+
+    private static JDialog showDownloadDialog(String title, String message) {
+        if (GraphicsEnvironment.isHeadless()) return null;
+        try {
+            JDialog[] holder = new JDialog[1];
+            SwingUtilities.invokeAndWait(() -> {
+                JDialog d = new JDialog();
+                d.setTitle(title);
+                JPanel panel = new JPanel(new BorderLayout(0, 8));
+                panel.setBorder(BorderFactory.createEmptyBorder(14, 18, 14, 18));
+                panel.add(new JLabel(message), BorderLayout.NORTH);
+                JProgressBar bar = new JProgressBar();
+                bar.setIndeterminate(true);
+                panel.add(bar, BorderLayout.CENTER);
+                d.setContentPane(panel);
+                d.pack();
+                d.setSize(Math.max(280, d.getWidth()), d.getHeight());
+                d.setLocationRelativeTo(null);
+                d.setAlwaysOnTop(true);
+                d.setVisible(true);
+                holder[0] = d;
+            });
+            return holder[0];
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static void closeDialog(JDialog dialog) {
+        if (dialog == null) return;
+        SwingUtilities.invokeLater(dialog::dispose);
     }
 
     private static String sha1(Path file) throws Exception {
