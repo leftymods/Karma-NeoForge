@@ -37,13 +37,13 @@
              if (datainputstream == null) {
                  return null;
              }
-@@ -102,6 +_,9 @@
+@@ -101,6 +_,9 @@
+     public void flush() throws IOException {
          for (RegionFile regionfile : this.regionCache.values()) {
              regionfile.flush();
-         }
++        }
 +        while (this.regionCache.size() > IDLE_TRIM_TARGET) {
 +            this.regionCache.removeLast().close();
-+        }
+         }
      }
  
-     public RegionStorageInfo info() {

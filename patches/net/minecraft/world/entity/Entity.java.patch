@@ -21,8 +21,9 @@
      public int tickCount;
      private int remainingFireTicks = -this.getFireImmuneTicks();
      protected boolean wasTouchingWater;
+-    protected Object2DoubleMap<TagKey<Fluid>> fluidHeight = new Object2DoubleArrayMap<>(2);
 +    @Deprecated // Forge: Use forgeFluidTypeHeight instead
-     protected Object2DoubleMap<TagKey<Fluid>> fluidHeight = new Object2DoubleArrayMap<>(2);
++    protected Object2DoubleMap<TagKey<Fluid>> fluidHeight = new Object2DoubleArrayMap<>();
      protected boolean wasEyeInWater;
 +    @Deprecated // Forge: Use forgeFluidTypeOnEyes instead
      private final Set<TagKey<Fluid>> fluidOnEyes = new HashSet<>();
@@ -589,7 +590,7 @@
 +    }
 +
 +    // Neo: New logic for determining entity-fluid interactions. Replaces the vanilla logic that used fluids/fluid tags.
-+    protected Object2DoubleMap<net.neoforged.neoforge.fluids.FluidType> forgeFluidTypeHeight = new Object2DoubleArrayMap<>(net.neoforged.neoforge.fluids.FluidType.SIZE.get());
++    protected Object2DoubleMap<net.neoforged.neoforge.fluids.FluidType> forgeFluidTypeHeight = new Object2DoubleArrayMap<>();
 +    private net.neoforged.neoforge.fluids.FluidType forgeFluidTypeOnEyes = net.neoforged.neoforge.common.NeoForgeMod.EMPTY_TYPE.value();
 +
 +    protected final void setFluidTypeHeight(net.neoforged.neoforge.fluids.FluidType type, double height) {

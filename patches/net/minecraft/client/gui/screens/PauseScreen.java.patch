@@ -8,7 +8,7 @@
  
          Component component = this.minecraft.isLocalServer() ? RETURN_TO_MENU : CommonComponents.GUI_DISCONNECT;
          this.disconnectButton = gridlayout$rowhelper.addChild(Button.builder(component, p_280815_ -> {
-@@ -104,6 +_,17 @@
+@@ -105,6 +_,17 @@
          gridlayout.arrangeElements();
          FrameLayout.alignInRectangle(gridlayout, 0, 0, this.width, this.height, 0.5F, 0.25F);
          gridlayout.visitWidgets(this::addRenderableWidget);
@@ -24,3 +24,5 @@
 +                    .build());
 +        }
      }
+ 
+     static void addFeedbackButtons(Screen p_350532_, GridLayout.RowHelper p_351050_) {

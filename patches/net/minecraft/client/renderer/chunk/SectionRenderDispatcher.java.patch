@@ -142,9 +142,6 @@
 -                    } else {
 -                        this.toBatchLowPriority.offer(p_295825_);
 -                    }
--
--                    this.toBatchCount = this.toBatchHighPriority.size() + this.toBatchLowPriority.size();
--                    this.runTask();
 +        if (this.closed) {
 +            p_295825_.cancel();
 +            return;
@@ -156,8 +153,7 @@
 +                if (this.closed) {
 +                    p_295825_.cancel();
 +                    return;
-                 }
--            });
++                }
 +                if (p_295825_.isCancelled.get()) return;
 +                if (p_295825_.isHighPriority) {
 +                    this.toBatchHighPriority.offer(p_295825_);
@@ -172,7 +168,11 @@
 +            else this.runTask();
 +        });
 +    }
-+
+ 
+-                    this.toBatchCount = this.toBatchHighPriority.size() + this.toBatchLowPriority.size();
+-                    this.runTask();
+-                }
+-            });
 +    private void queueUpload(Runnable upload) {
 +        this.toUpload.add(upload);
 +        // dispose() may have drained the queue while the worker was preparing this upload.
@@ -252,9 +252,8 @@
          class RebuildTask extends SectionRenderDispatcher.RenderSection.CompileTask {
              @Nullable
              protected RenderChunkRegion region;
--
 +            private final List<net.neoforged.neoforge.client.event.AddSectionGeometryEvent.AdditionalSectionRenderer> additionalRenderers;
-+
+ 
 +            @Deprecated
              public RebuildTask(double p_294400_, @Nullable RenderChunkRegion p_294382_, boolean p_295207_) {
 +                this(p_294400_, p_294382_, p_295207_, List.of());

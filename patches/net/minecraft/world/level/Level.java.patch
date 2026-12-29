@@ -126,10 +126,6 @@
 -                iterator.remove();
 -            } else if (flag && this.shouldTickBlocksAt(tickingblockentity.getPos())) {
 -                tickingblockentity.tick();
--            }
--        }
--
--        this.tickingBlockEntities = false;
 +        int read = 0;
 +        int kept = 0;
 +        try {
@@ -146,12 +142,14 @@
 +                if (flag && this.shouldTickBlocksAt(tickingblockentity.getPos())) {
 +                    tickingblockentity.tick();
 +                }
-+            }
+             }
 +        } finally {
 +            // Keep the unprocessed tail intact if a mod throws.
 +            if (kept < read) this.blockEntityTickers.subList(kept, read).clear();
 +            this.tickingBlockEntities = false;
-+        }
+         }
+-
+-        this.tickingBlockEntities = false;
          profilerfiller.pop();
      }
  
@@ -295,10 +293,11 @@
      public final boolean isDebug() {
          return this.isDebug;
      }
-@@ -1119,4 +_,37 @@
+@@ -1118,5 +_,38 @@
+         public String getSerializedName() {
              return this.id;
          }
-     }
++    }
 +
 +    // Neo: Variable day time code
 +
@@ -331,5 +330,5 @@
 +        long result = (long)dayTimeStep;
 +        setDayTimeFraction(dayTimeStep - result);
 +        return result;
-+    }
+     }
  }

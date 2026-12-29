@@ -1,6 +1,6 @@
 --- a/net/minecraft/client/gui/screens/TitleScreen.java
 +++ b/net/minecraft/client/gui/screens/TitleScreen.java
-@@ -60,6 +_,8 @@
+@@ -60,6 +_,9 @@
      private boolean fading;
      private long fadeInStart;
      private final LogoRenderer logoRenderer;
@@ -10,7 +10,7 @@
  
      public TitleScreen() {
          this(false);
-@@ -84,6 +_,24 @@
+@@ -84,6 +_,23 @@
          if (this.realmsNotificationsEnabled()) {
              this.realmsNotificationsScreen.tick();
          }

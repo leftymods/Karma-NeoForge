@@ -34,8 +34,6 @@
 -        while (l < 20 && p_140354_.getAsBoolean() && objectiterator.hasNext()) {
 -            if (this.saveChunkIfNeeded(objectiterator.next())) {
 -                l++;
--            }
--        }
 +        Long2ObjectLinkedOpenHashMap<ChunkHolder> visibleMap = this.visibleChunkMap;
 +        if (!visibleMap.isEmpty()) {
 +            it.unimi.dsi.fastutil.longs.LongBidirectionalIterator keyIterator = visibleMap.containsKey(this.lastIncrementalSaveKey)
@@ -54,13 +52,13 @@
 +                if (holder != null && this.saveChunkIfNeeded(holder)) {
 +                    l++;
 +                }
-+            }
-+        }
+             }
+         }
 +        // Cooldowns are checked on save and removed on unload. Avoid scanning all loaded chunks every tick.
      }
  
      private void scheduleUnload(long p_140182_, ChunkHolder p_140183_) {
-@@ -510,12 +_,16 @@
+@@ -510,6 +_,7 @@
                  if (this.pendingUnloads.remove(p_140182_, p_140183_) && chunkaccess != null) {
                      if (chunkaccess instanceof LevelChunk levelchunk) {
                          levelchunk.setLoaded(false);
@@ -68,15 +66,16 @@
                      }
  
                      this.save(chunkaccess);
-                     if (chunkaccess instanceof LevelChunk levelchunk1) {
+@@ -517,6 +_,9 @@
                          this.level.unload(levelchunk1);
                      }
-+
+ 
 +                    net.neoforged.neoforge.common.CommonHooks.onChunkUnload(this.poiManager, chunkaccess); // Neo: Must be called for all chunk unloading. Not just LevelChunks.
 +                    this.chunkTypeCache.remove(chunkaccess.getPos().toLong()); // Neo: Prevent chunk type cache from permanently retaining data for unloaded chunks
- 
++
                      this.lightEngine.updateChunkStatus(chunkaccess.getPos());
                      this.lightEngine.tryScheduleUpdate();
+                     this.progressListener.onStatusChange(chunkaccess.getPos(), null);
 @@ -548,16 +_,17 @@
                  }
  
@@ -204,22 +203,18 @@
                  }
  
 -                chunkmap$trackedentity.lastSectionPos = sectionpos1;
--            }
--
--            if (flag || this.distanceManager.inEntityTickingRange(sectionpos1.chunk().toLong())) {
 +                chunkmap$trackedentity.lastSectionPos = SectionPos.of(sectionX, sectionY, sectionZ);
-+            }
-+
+             }
+ 
+-            if (flag || this.distanceManager.inEntityTickingRange(sectionpos1.chunk().toLong())) {
 +            if (flag || this.distanceManager.inEntityTickingRange(ChunkPos.asLong(sectionX, sectionZ))) {
                  chunkmap$trackedentity.serverEntity.sendChanges();
              }
          }
-@@ -1197,6 +_,20 @@
-                 chunkholder.addSendDependency(this.lightEngine.waitForPendingTasks(p_300775_.x, p_300775_.z));
-             }
+@@ -1199,6 +_,20 @@
          });
-+    }
-+
+     }
+ 
 +    // Neo: Getter for players watching an entity.
 +    public List<ServerPlayer> getPlayersWatching(Entity entity) {
 +        var trackedEntity = entityMap.get(entity.getId());
@@ -232,13 +227,16 @@
 +        } else {
 +            return List.of();
 +        }
-     }
- 
++    }
++
      class DistanceManager extends net.minecraft.server.level.DistanceManager {
-@@ -1314,4 +_,19 @@
+         protected DistanceManager(Executor p_140459_, Executor p_140460_) {
+             super(p_140459_, p_140460_);
+@@ -1313,5 +_,20 @@
+                 this.updatePlayer(serverplayer);
              }
          }
-     }
++    }
 +
 +    /**
 +     * Neo: PR #937
@@ -253,5 +251,5 @@
 +     */
 +    public void scheduleOnMainThreadMailbox(ChunkTaskPriorityQueueSorter.Message<Runnable> msg) {
 +        mainThreadMailbox.tell(msg);
-+    }
+     }
  }

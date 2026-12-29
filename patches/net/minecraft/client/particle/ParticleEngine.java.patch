@@ -62,7 +62,10 @@
          return particleprovider == null
              ? null
              : particleprovider.createParticle(p_107396_, this.level, p_107397_, p_107398_, p_107399_, p_107400_, p_107401_, p_107402_);
-@@ -393,10 +_,4 @@
+@@ -390,22 +_,20 @@
+             this.level.getProfiler().pop();
+         });
+         if (!this.trackingEmitters.isEmpty()) {
 -            List<TrackingEmitter> list = Lists.newArrayList();
 -
 -            for (TrackingEmitter trackingemitter : this.trackingEmitters) {
@@ -77,7 +80,8 @@
 +                emitter.tick();
 +                return !emitter.isAlive();
 +            });
-@@ -405,7 +_,11 @@
+         }
+ 
          Particle particle;
          if (!this.particlesToAdd.isEmpty()) {
              while ((particle = this.particlesToAdd.poll()) != null) {

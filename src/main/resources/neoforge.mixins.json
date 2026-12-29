@@ -5,7 +5,9 @@
     "BlockEntityTypeAccessor",
     "MappedRegistryAccessor"
   ],
-  "client": [],
+  "client": [
+    "ReggadiumCpuMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   },

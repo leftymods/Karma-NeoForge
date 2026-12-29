@@ -74,20 +74,19 @@
 -                } else {
 -                    this.updateContainerScheduling(scheduledtick1);
 -                }
--            }
--        }
--    }
--
--    private void rescheduleLeftoverContainers() {
--        for (LevelChunkTicks<T> levelchunkticks : this.containersToTick) {
--            this.updateContainerScheduling(levelchunkticks.peek());
 +            if (scheduledtick1 == null) {
 +                this.nextTickForContainer.remove(ChunkPos.asLong(scheduledtick.pos()));
 +            } else if (scheduledtick1.triggerTick() <= p_193219_ && this.canScheduleMoreTicks(p_193220_)) {
 +                this.containersToTick.add(levelchunkticks);
 +            } else {
 +                this.updateContainerScheduling(scheduledtick1);
-+            }
+             }
+-        }
+-    }
+-
+-    private void rescheduleLeftoverContainers() {
+-        for (LevelChunkTicks<T> levelchunkticks : this.containersToTick) {
+-            this.updateContainerScheduling(levelchunkticks.peek());
          }
      }
  

@@ -31,15 +31,21 @@ public final class FluidSpriteCache {
      * otherwise null) of the given fluid at the given position}
      */
     public static TextureAtlasSprite[] getFluidSprites(BlockAndTintGetter level, BlockPos pos, FluidState fluid) {
+        TextureAtlasSprite[] sprites = new TextureAtlasSprite[3];
+        fillFluidSprites(level, pos, fluid, sprites);
+        return sprites;
+    }
+
+    /** Fills a caller-owned buffer, including clearing a previous overlay. */
+    @ApiStatus.Internal
+    public static void fillFluidSprites(BlockAndTintGetter level, BlockPos pos, FluidState fluid, TextureAtlasSprite[] sprites) {
         IClientFluidTypeExtensions props = IClientFluidTypeExtensions.of(fluid);
         ResourceLocation overlay = props.getOverlayTexture(fluid, level, pos);
         Map<ResourceLocation, TextureAtlasSprite> textures = textureLookup;
 
-        return new TextureAtlasSprite[] {
-                textures.getOrDefault(props.getStillTexture(fluid, level, pos), missingSprite),
-                textures.getOrDefault(props.getFlowingTexture(fluid, level, pos), missingSprite),
-                overlay == null ? null : textures.getOrDefault(overlay, missingSprite),
-        };
+        sprites[0] = textures.getOrDefault(props.getStillTexture(fluid, level, pos), missingSprite);
+        sprites[1] = textures.getOrDefault(props.getFlowingTexture(fluid, level, pos), missingSprite);
+        sprites[2] = overlay == null ? null : textures.getOrDefault(overlay, missingSprite);
     }
 
     /**

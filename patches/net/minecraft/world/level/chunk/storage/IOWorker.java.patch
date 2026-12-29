@@ -143,9 +143,6 @@
 -        return this.mailbox.askEither(p_223483_ -> new StrictQueue.IntRunnable(IOWorker.Priority.FOREGROUND.ordinal(), () -> {
 -                if (!this.shutdownRequested.get()) {
 -                    p_223483_.tell(p_63546_.get());
--                }
--
--                this.tellStorePending();
 +        synchronized (this.shutdownRequested) {
 +            if (this.shutdownRequested.get()) {
 +                return CompletableFuture.failedFuture(new IOException("Chunk storage is closed"));
@@ -157,11 +154,12 @@
 +                    reply.tell(Either.right(failure));
 +                } finally {
 +                    this.tellStorePending();
-+                }
+                 }
+-
+-                this.tellStorePending();
              }));
--    }
 +        }
-+    }
+     }
 +
 +    // Only the mailbox thread accesses this flag. A burst of scans needs at most one pending store task.
 +    private boolean storeQueued;
@@ -187,18 +185,17 @@
 -        if (this.shutdownRequested.compareAndSet(false, true)) {
 -            this.mailbox.ask(p_223467_ -> new StrictQueue.IntRunnable(IOWorker.Priority.SHUTDOWN.ordinal(), () -> p_223467_.tell(Unit.INSTANCE))).join();
 -            this.mailbox.close();
--
--            try {
--                this.storage.close();
--            } catch (Exception exception) {
--                LOGGER.error("Failed to close storage", (Throwable)exception);
--            }
 +        synchronized (this.shutdownRequested) {
 +            if (!this.shutdownRequested.compareAndSet(false, true)) return;
 +        }
 +        this.mailbox.ask(p_223467_ -> new StrictQueue.IntRunnable(IOWorker.Priority.SHUTDOWN.ordinal(), () -> p_223467_.tell(Unit.INSTANCE))).join();
 +        this.mailbox.close();
-+
+ 
+-            try {
+-                this.storage.close();
+-            } catch (Exception exception) {
+-                LOGGER.error("Failed to close storage", (Throwable)exception);
+-            }
 +        try {
 +            this.storage.close();
 +        } catch (Exception exception) {
