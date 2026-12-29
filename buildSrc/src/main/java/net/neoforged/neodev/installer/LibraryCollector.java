@@ -104,10 +104,11 @@ class LibraryCollector {
 
         // Local Karma-bundled earlydisplay artifact (no public Maven URL)
         if ("net.neoforged.fancymodloader:earlydisplay:4.0.45-karma".equals(name)) {
-            LOGGER.info("  Bundled local artifact {}", name);
+            String url = "https://github.com/leftymods/Karma-NeoForge/releases/download/v21.1.307/earlydisplay-4.0.45-karma.jar";
+            LOGGER.info("  Bundled local artifact {} -> {}", name, url);
             libraries.add(CompletableFuture.completedFuture(new Library(
                     name,
-                    new LibraryDownload(new LibraryArtifact(sha1, fileSize, "", path))
+                    new LibraryDownload(new LibraryArtifact(sha1, fileSize, url, path))
             )));
             return;
         }
