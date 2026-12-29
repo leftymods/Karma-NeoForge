@@ -20,6 +20,7 @@ public record KarmaModActionPayload(
     public static final int ACTION_TOGGLE_MOD = 3;
     public static final int ACTION_REMOVE_MOD = 4;
     public static final int ACTION_REFRESH = 5;
+    public static final int ACTION_TOGGLE_SERVER_FERRITE = 6;
 
     public static final Type<KarmaModActionPayload> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(NeoForgeVersion.MOD_ID, "karma_mod_action"));

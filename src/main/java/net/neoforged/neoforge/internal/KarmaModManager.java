@@ -214,6 +214,12 @@ public final class KarmaModManager {
                         manifest.save(dir);
                         status = "Удалён в бэкап: " + fileName + " (нужен перезапуск)";
                     }
+                    case KarmaModActionPayload.ACTION_TOGGLE_SERVER_FERRITE -> {
+                        boolean next = !KarmaBetaConfig.isFerriteModeEnabled();
+                        KarmaBetaConfig.setFerriteModeEnabled(next);
+                        status = "Серверный Ferrite-режим: " + (next ? "ВКЛ" : "ВЫКЛ")
+                                + " (сохранено в karma-experimental.properties, треб. перезагрузка сервера)";
+                    }
                     default -> status = "Неизвестное действие";
                 }
                 String finalStatus = status;

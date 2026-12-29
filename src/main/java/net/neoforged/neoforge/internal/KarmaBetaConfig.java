@@ -131,9 +131,9 @@ public final class KarmaBetaConfig {
             Properties props = new Properties();
             props.setProperty(KEY_BETA, Boolean.toString(betaEnabled));
             props.setProperty(KEY_CUSTOM_JAVA, Boolean.toString(customJavaEnabled));
+            props.setProperty(KEY_FERRITE, Boolean.toString(ferriteModeEnabled));
             if (!isServer) {
                 props.setProperty(KEY_VULKAN, Boolean.toString(vulkanEnabled));
-                props.setProperty(KEY_FERRITE, Boolean.toString(ferriteModeEnabled));
                 props.setProperty(KEY_HIDE_NOTICE, Boolean.toString(hideNotice));
             }
             String comment = isServer

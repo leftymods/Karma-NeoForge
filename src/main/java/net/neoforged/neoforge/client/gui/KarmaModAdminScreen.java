@@ -163,6 +163,14 @@ public final class KarmaModAdminScreen extends Screen {
         nextBtn.active = page < maxPage;
         addRenderableWidget(nextBtn);
 
+        Button ferriteBtn = Button.builder(Component.literal("Ferrite сервер"), b -> {
+            sendAction(KarmaModActionPayload.ACTION_TOGGLE_SERVER_FERRITE, "", "");
+            status = "Переключение серверного Ferrite-режима...";
+            rebuildWidgets();
+        }).bounds(this.width - 106, 6, 100, 20).build();
+        ferriteBtn.active = isAdmin;
+        addRenderableWidget(ferriteBtn);
+
         addRenderableWidget(Button.builder(Component.literal("Обновить список"), b ->
                 sendAction(KarmaModActionPayload.ACTION_REFRESH, "", "")
         ).bounds(cx - 98, bottom, 120, 20).build());

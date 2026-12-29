@@ -8,3 +8,19 @@
  
          Component component = this.minecraft.isLocalServer() ? RETURN_TO_MENU : CommonComponents.GUI_DISCONNECT;
          this.disconnectButton = gridlayout$rowhelper.addChild(Button.builder(component, p_280815_ -> {
+@@ -104,6 +_,17 @@
+         gridlayout.arrangeElements();
+         FrameLayout.alignInRectangle(gridlayout, 0, 0, this.width, this.height, 0.5F, 0.25F);
+         gridlayout.visitWidgets(this::addRenderableWidget);
++        if (this.minecraft.player != null && (this.minecraft.player.hasPermissions(4) || this.minecraft.hasSingleplayerServer())) {
++            this.addRenderableWidget(Button.builder(
++                    Component.literal("Настройки сервера"),
++                    b -> {
++                        if (this.minecraft.player != null && this.minecraft.player.connection != null) {
++                            this.minecraft.player.connection.sendCommand("karma mods");
++                        }
++                    })
++                    .bounds(this.width - 118, 6, 112, 20)
++                    .build());
++        }
+     }

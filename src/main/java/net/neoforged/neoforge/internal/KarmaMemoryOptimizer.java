@@ -1,8 +1,11 @@
 package net.neoforged.neoforge.internal;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -15,7 +18,9 @@ public final class KarmaMemoryOptimizer {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaMemoryOptimizer.class);
     private static final int MAX_CACHE_ENTRIES = 250_000;
     private static final ConcurrentHashMap<VertexKey, int[]> VERTEX_CACHE = new ConcurrentHashMap<>(16_384);
+    private static final ConcurrentHashMap<List<AABB>, VoxelShape> SHAPE_CACHE = new ConcurrentHashMap<>(4_096);
     private static final AtomicLong DEDUP_HITS = new AtomicLong();
+    private static final AtomicLong SHAPE_HITS = new AtomicLong();
     private static final AtomicLong SAVED_BYTES = new AtomicLong();
 
     private KarmaMemoryOptimizer() {}
@@ -47,6 +52,34 @@ public final class KarmaMemoryOptimizer {
         return data;
     }
 
+    /**
+     * Deduplicates identical VoxelShape instances on BOTH client and dedicated server
+     * using exact AABB-list equality when ferriteModeEnabled=true.
+     */
+    public static VoxelShape dedupShape(VoxelShape shape) {
+        if (shape == null || shape.isEmpty() || !KarmaBetaConfig.isFerriteModeEnabled()) {
+            return shape;
+        }
+        List<AABB> boxes = shape.toAabbs();
+        if (boxes.isEmpty() || boxes.size() > 64) {
+            return shape;
+        }
+        VoxelShape existing = SHAPE_CACHE.get(boxes);
+        if (existing != null) {
+            SHAPE_HITS.incrementAndGet();
+            return existing;
+        }
+        if (SHAPE_CACHE.size() >= 64_000) {
+            return shape;
+        }
+        VoxelShape raced = SHAPE_CACHE.putIfAbsent(boxes, shape);
+        if (raced != null) {
+            SHAPE_HITS.incrementAndGet();
+            return raced;
+        }
+        return shape;
+    }
+
     /** Clears temporary deduplication maps after resource/model reload so they never pin RAM in-game. */
     public static void clearReloadCaches() {
         int entries = VERTEX_CACHE.size();
@@ -60,13 +93,17 @@ public final class KarmaMemoryOptimizer {
         return DEDUP_HITS.get();
     }
 
+    public static long getShapeDedupHits() {
+        return SHAPE_HITS.get();
+    }
+
     public static long getSavedBytes() {
         return SAVED_BYTES.get();
     }
 
     public static String statusSummary() {
         double mb = SAVED_BYTES.get() / (1024.0 * 1024.0);
-        return String.format("dedup=%d, сэкономлено=%.2f МБ", DEDUP_HITS.get(), mb);
+        return String.format("quad=%d (%.2f МБ), shape=%d", DEDUP_HITS.get(), mb, SHAPE_HITS.get());
     }
 
     private static final class VertexKey {
