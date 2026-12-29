@@ -63,10 +63,8 @@ public final class KarmaVulkanBackend {
             LOGGER.warn("KarmaVulkanBackend: vulkan-1.dll not found, falling back to OpenGL");
             return false;
         }
-        // Ensure process-level env vars are set if Rust helper is available (verified in Mesa 26.3.3 libgallium_wgl.dll).
+        // Ensure process-level env vars are set if Rust helper is available (let Mesa 26 choose optimal descriptor mode).
         KarmaRustRuntime.setEnvIfLoaded("GALLIUM_DRIVER", "zink");
-        KarmaRustRuntime.setEnvIfLoaded("ZINK_DESCRIPTORS", "lazy");
-        KarmaRustRuntime.setEnvIfLoaded("ZINK_INLINE_UNIFORMS", "1");
         KarmaRustRuntime.setEnvIfLoaded("ZINK_HANG_ABORT", "0");
         boolean preloaded = Boolean.getBoolean("karma.vulkan.zink.preloaded");
         if (!preloaded && !isZinkRuntimeInstalled(gameDir)) {

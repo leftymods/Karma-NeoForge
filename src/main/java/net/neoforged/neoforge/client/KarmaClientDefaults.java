@@ -44,8 +44,20 @@ public final class KarmaClientDefaults {
     private static final AtomicBoolean APPLIED = new AtomicBoolean(false);
     private static volatile boolean zinkInstalledThisRun = false;
     private static final String MARKER = ".karma-perf-defaults-v1";
-    private static final String GC_MARKER = ".karma-gc-defaults-v2";
-    private static final String G1_TUNING_FLAGS = "-XX:G1HeapRegionSize=16M -XX:InitiatingHeapOccupancyPercent=35 -XX:G1ReservePercent=15 -XX:MaxGCPauseMillis=25 -XX:+ParallelRefProcEnabled -XX:+UseStringDeduplication -XX:+DisableExplicitGC";
+    private static final String GC_CLEANUP_MARKER = ".karma-gc-cleanup-v3";
+    private static final String[] LEGACY_G1_FLAGS = {
+        "-XX:G1HeapRegionSize=16M",
+        "-XX:InitiatingHeapOccupancyPercent=35",
+        "-XX:G1ReservePercent=15",
+        "-XX:MaxGCPauseMillis=25",
+        "-XX:MaxGCPauseMillis=35",
+        "-XX:+ParallelRefProcEnabled",
+        "-XX:+UseStringDeduplication",
+        "-XX:+DisableExplicitGC",
+        "-XX:G1NewSizePercent=30",
+        "-XX:G1MaxNewSizePercent=40",
+        "-XX:G1MixedGCCountTarget=4"
+    };
     private static final String ED_REL = "net/neoforged/fancymodloader/earlydisplay/4.0.45-karma/earlydisplay-4.0.45-karma.jar";
     private static final String ED_COORD = "net.neoforged.fancymodloader:earlydisplay:4.0.45-karma";
 
@@ -82,7 +94,7 @@ public final class KarmaClientDefaults {
         if (patchJson != null && version != null && !version.isBlank()) {
             ensureEarlyDisplayForPrism(patchJson, version);
         }
-        applyGcTuningOnce(gameDir, patchJson, version);
+        removeGcTuningOnce(gameDir, patchJson, version);
         ensureZinkRuntime(gameDir, version);
     }
 
@@ -192,14 +204,13 @@ public final class KarmaClientDefaults {
     }
 
     /**
-     * Safely applies G1GC anti-stutter flags once across ALL launchers:
-     * - Prism / Halky / MultiMC: appends to instance.cfg JvmArgs=
-     * - TLauncher / Official Minecraft Launcher: adds to versions/<ver>/<ver>.json arguments.jvm
-     * Always preserves existing -Xmx/-Xms and skips if ZGC/Shenandoah or G1HeapRegionSize is already set.
+     * One-time cleanup that removes legacy Karma G1GC tuning flags so the JVM uses standard
+     * default GC settings across ALL launchers (Prism/Halky/MultiMC and TLauncher/Official).
+     * Always preserves user -Xmx/-Xms and skips instances with ZGC/Shenandoah.
      */
-    private static void applyGcTuningOnce(Path gameDir, Path patchJson, String version) {
+    private static void removeGcTuningOnce(Path gameDir, Path patchJson, String version) {
         try {
-            Path marker = gameDir.resolve(GC_MARKER);
+            Path marker = gameDir.resolve(GC_CLEANUP_MARKER);
             if (Files.exists(marker)) return;
 
             if (patchJson != null) {
@@ -207,28 +218,17 @@ public final class KarmaClientDefaults {
                 Path cfg = instanceRoot.resolve("instance.cfg");
                 if (Files.isRegularFile(cfg)) {
                     String text = Files.readString(cfg, StandardCharsets.UTF_8);
-                    if (text.contains("UseZGC") || text.contains("UseShenandoahGC") || text.contains("G1HeapRegionSize")) {
-                        Files.writeString(marker, "skipped-custom-gc\n", StandardCharsets.UTF_8);
-                        return;
+                    String updated = stripLegacyFlags(text);
+                    if (!updated.equals(text)) {
+                        Files.writeString(cfg, updated, StandardCharsets.UTF_8);
+                        LOGGER.info("Restored standard JVM GC defaults in {} (takes effect next launch)", cfg.getFileName());
                     }
-                    String updated = text;
-                    if (updated.contains("OverrideJavaArgs=false")) {
-                        updated = updated.replace("OverrideJavaArgs=false", "OverrideJavaArgs=true");
-                    }
-                    if (updated.contains("JvmArgs=")) {
-                        updated = updated.replaceFirst("(?m)^JvmArgs=(.*)$", "JvmArgs=$1 " + G1_TUNING_FLAGS);
-                    } else {
-                        updated = updated + (updated.endsWith("\n") ? "" : "\n")
-                                + "OverrideJavaArgs=true\nJvmArgs=" + G1_TUNING_FLAGS + "\n";
-                    }
-                    Files.writeString(cfg, updated, StandardCharsets.UTF_8);
-                    Files.writeString(marker, "applied-prism\n", StandardCharsets.UTF_8);
-                    LOGGER.info("Applied Karma G1GC anti-stutter flags to {} (takes effect next launch)", cfg.getFileName());
+                    Files.writeString(marker, "cleaned-prism\n", StandardCharsets.UTF_8);
                     return;
                 }
             }
 
-            // TLauncher / Official Minecraft Launcher: patch versions/<ver>/<ver>.json arguments.jvm
+            // TLauncher / Official Minecraft Launcher: remove legacy flags from versions/<ver>/<ver>.json arguments.jvm
             Path versionsDir = gameDir.resolve("versions");
             if (Files.isDirectory(versionsDir) && version != null && !version.isBlank()) {
                 try (var stream = Files.list(versionsDir)) {
@@ -240,36 +240,55 @@ public final class KarmaClientDefaults {
                         Path jsonFile = verDir.resolve(dirName + ".json");
                         if (!Files.isRegularFile(jsonFile)) continue;
                         String raw = Files.readString(jsonFile, StandardCharsets.UTF_8);
-                        if (raw.contains("UseZGC") || raw.contains("UseShenandoahGC") || raw.contains("G1HeapRegionSize")) {
-                            Files.writeString(marker, "skipped-custom-gc\n", StandardCharsets.UTF_8);
-                            return;
-                        }
                         JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
-                        JsonObject args = root.has("arguments") && root.get("arguments").isJsonObject()
-                                ? root.getAsJsonObject("arguments") : new JsonObject();
-                        JsonArray jvm = args.has("jvm") && args.get("jvm").isJsonArray()
-                                ? args.getAsJsonArray("jvm") : new JsonArray();
-                        for (String flag : G1_TUNING_FLAGS.split(" ")) {
-                            jvm.add(flag);
+                        if (!root.has("arguments") || !root.get("arguments").isJsonObject()) continue;
+                        JsonObject args = root.getAsJsonObject("arguments");
+                        if (!args.has("jvm") || !args.get("jvm").isJsonArray()) continue;
+                        JsonArray jvm = args.getAsJsonArray("jvm");
+                        JsonArray cleaned = new JsonArray();
+                        boolean changed = false;
+                        for (JsonElement el : jvm) {
+                            if (el.isJsonPrimitive() && el.getAsJsonPrimitive().isString() && isLegacyG1Flag(el.getAsString())) {
+                                changed = true;
+                                continue;
+                            }
+                            cleaned.add(el);
                         }
-                        args.add("jvm", jvm);
-                        root.add("arguments", args);
-                        Path tmp = Files.createTempFile(verDir, "karma-ver-", ".tmp");
-                        try {
-                            Files.writeString(tmp, root.toString(), StandardCharsets.UTF_8);
-                            Files.move(tmp, jsonFile, StandardCopyOption.REPLACE_EXISTING);
-                        } finally {
-                            Files.deleteIfExists(tmp);
+                        if (changed) {
+                            args.add("jvm", cleaned);
+                            root.add("arguments", args);
+                            Path tmp = Files.createTempFile(verDir, "karma-ver-", ".tmp");
+                            try {
+                                Files.writeString(tmp, root.toString(), StandardCharsets.UTF_8);
+                                Files.move(tmp, jsonFile, StandardCopyOption.REPLACE_EXISTING);
+                            } finally {
+                                Files.deleteIfExists(tmp);
+                            }
+                            LOGGER.info("Restored standard JVM GC defaults in {} (takes effect next launch)", jsonFile.getFileName());
                         }
-                        Files.writeString(marker, "applied-launcher\n", StandardCharsets.UTF_8);
-                        LOGGER.info("Applied Karma G1GC anti-stutter flags to {} (takes effect next launch)", jsonFile.getFileName());
+                        Files.writeString(marker, "cleaned-launcher\n", StandardCharsets.UTF_8);
                         return;
                     }
                 }
             }
         } catch (Exception e) {
-            LOGGER.warn("Could not apply Karma G1GC defaults: {}", e.getMessage());
+            LOGGER.warn("Could not restore standard JVM GC defaults: {}", e.getMessage());
         }
+    }
+
+    private static boolean isLegacyG1Flag(String token) {
+        for (String flag : LEGACY_G1_FLAGS) {
+            if (flag.equals(token)) return true;
+        }
+        return false;
+    }
+
+    private static String stripLegacyFlags(String text) {
+        String updated = text;
+        for (String flag : LEGACY_G1_FLAGS) {
+            updated = updated.replace(" " + flag, "").replace(flag + " ", "").replace(flag, "");
+        }
+        return updated.replaceAll("(?m)^(JvmArgs=)\\s+", "$1").replaceAll("(?m)^(JvmArgs=.*)  +", "$1 ");
     }
 
     private static void ensureEarlyDisplayForPrism(Path patchJson, String version) {

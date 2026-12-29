@@ -179,13 +179,9 @@ neoDev {
             def karmaHeapGb = Math.max(4, Math.min(9, (int) Math.floor(karmaPhysicalBytes / 1073741824d * 0.60d)))
             if (project.hasProperty("karmaHeapMb")) {
                 def hm = Integer.parseInt(project.property("karmaHeapMb").toString())
-                jvmArguments.addAll("-Xms512M", "-Xmx${hm}M", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=50")
+                jvmArguments.addAll("-Xms512M", "-Xmx${hm}M")
             } else {
-                jvmArguments.addAll("-Xms4G", "-Xmx${karmaHeapGb}G", "-Xlog:gc:file=karma-gc.log:uptime,level,tags:filecount=2,filesize=2M",
-                        "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled", "-XX:+UseStringDeduplication",
-                        "-XX:+DisableExplicitGC", "-XX:MaxGCPauseMillis=25",
-                        "-XX:G1HeapRegionSize=16M", "-XX:InitiatingHeapOccupancyPercent=35",
-                        "-XX:G1ReservePercent=15")
+                jvmArguments.addAll("-Xms4G", "-Xmx${karmaHeapGb}G", "-Xlog:gc:file=karma-gc.log:uptime,level,tags:filecount=2,filesize=2M")
             }
             if (project.hasProperty("karmaUsername")) {
                 programArguments.addAll("--username", project.property("karmaUsername").toString())
@@ -203,8 +199,6 @@ neoDev {
                     def oldPath = System.getenv("PATH") ?: ""
                     environment("PATH", karmaZinkDll.parentFile.absolutePath + File.pathSeparator + oldPath)
                     environment("GALLIUM_DRIVER", "zink")
-                    environment("ZINK_DESCRIPTORS", "lazy")
-                    environment("ZINK_INLINE_UNIFORMS", "1")
                     environment("ZINK_HANG_ABORT", "0")
                     systemProperty("org.lwjgl.opengl.libname", karmaZinkDll.absolutePath)
                     systemProperty("karma.vulkan.zink", "true")

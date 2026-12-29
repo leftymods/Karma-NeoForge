@@ -17,7 +17,7 @@ import org.slf4j.LoggerFactory;
 public final class KarmaMemoryOptimizer {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaMemoryOptimizer.class);
     private static final int MAX_CACHE_ENTRIES = 600_000;
-    private static final ConcurrentHashMap<VertexKey, int[]> VERTEX_CACHE = new ConcurrentHashMap<>(16_384);
+    private static volatile ConcurrentHashMap<VertexKey, int[]> VERTEX_CACHE = new ConcurrentHashMap<>(16_384);
     private static final ConcurrentHashMap<List<AABB>, VoxelShape> SHAPE_CACHE = new ConcurrentHashMap<>(4_096);
     private static final AtomicLong DEDUP_HITS = new AtomicLong();
     private static final AtomicLong SHAPE_HITS = new AtomicLong();
@@ -33,17 +33,18 @@ public final class KarmaMemoryOptimizer {
         if (data == null || data.length == 0 || !KarmaBetaConfig.isFerriteModeEnabled()) {
             return data;
         }
+        ConcurrentHashMap<VertexKey, int[]> cache = VERTEX_CACHE;
         VertexKey key = new VertexKey(data);
-        int[] existing = VERTEX_CACHE.get(key);
+        int[] existing = cache.get(key);
         if (existing != null) {
             DEDUP_HITS.incrementAndGet();
             SAVED_BYTES.addAndGet((long) data.length * 4L + 16L);
             return existing;
         }
-        if (VERTEX_CACHE.size() >= MAX_CACHE_ENTRIES) {
+        if (cache.size() >= MAX_CACHE_ENTRIES) {
             return data;
         }
-        int[] raced = VERTEX_CACHE.putIfAbsent(key, data);
+        int[] raced = cache.putIfAbsent(key, data);
         if (raced != null) {
             DEDUP_HITS.incrementAndGet();
             SAVED_BYTES.addAndGet((long) data.length * 4L + 16L);
@@ -82,10 +83,11 @@ public final class KarmaMemoryOptimizer {
 
     /** Clears temporary deduplication maps after resource/model reload so they never pin RAM in-game. */
     public static void clearReloadCaches() {
-        int entries = VERTEX_CACHE.size();
+        ConcurrentHashMap<VertexKey, int[]> old = VERTEX_CACHE;
+        int entries = old.size();
         if (entries > 0) {
-            VERTEX_CACHE.clear();
-            LOGGER.info("KarmaMemoryOptimizer: cleared {} cached vertex keys ({})", entries, statusSummary());
+            VERTEX_CACHE = new ConcurrentHashMap<>(16_384);
+            LOGGER.info("KarmaMemoryOptimizer: dropped {} cached vertex keys ({})", entries, statusSummary());
         }
     }
 
