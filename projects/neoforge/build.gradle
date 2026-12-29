@@ -183,7 +183,9 @@ neoDev {
             } else {
                 jvmArguments.addAll("-Xms4G", "-Xmx${karmaHeapGb}G", "-Xlog:gc:file=karma-gc.log:uptime,level,tags:filecount=2,filesize=2M",
                         "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled", "-XX:+UseStringDeduplication",
-                        "-XX:+DisableExplicitGC", "-XX:MaxGCPauseMillis=35")
+                        "-XX:+DisableExplicitGC", "-XX:MaxGCPauseMillis=25",
+                        "-XX:G1HeapRegionSize=16M", "-XX:InitiatingHeapOccupancyPercent=35",
+                        "-XX:G1ReservePercent=15")
             }
             if (project.hasProperty("karmaUsername")) {
                 programArguments.addAll("--username", project.property("karmaUsername").toString())

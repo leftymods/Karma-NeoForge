@@ -162,8 +162,8 @@ public final class KarmaRustRuntime {
         return n * 2;
     }
 
-    /** Minimum element count before crossing JNI for pdqsort (avoids JNI overhead on tiny arrays). */
-    private static final int RUST_SORT_THRESHOLD = 512;
+    /** Minimum element count before crossing JNI for pdqsort (avoids JNI/GCLocker overhead on small/medium arrays). */
+    private static final int RUST_SORT_THRESHOLD = 2048;
 
     /** In-place sort for packed BlockPos/ChunkPos/key lists — executes in Rust pdqsort when loaded. */
     public static void sortLongs(long[] data, int count) {

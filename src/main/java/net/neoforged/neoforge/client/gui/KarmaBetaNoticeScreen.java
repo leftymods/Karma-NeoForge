@@ -8,7 +8,9 @@ import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.internal.KarmaBetaConfig;
 
 /**
- * Startup warning banner displayed on TitleScreen for test builds, with a toggle for beta hot-swap features.
+ * Startup notice displayed on TitleScreen for test builds.
+ * Uses the native Minecraft 1.21.1 open menu layout (no boxed card) straight over the blurred panorama,
+ * matching ConfirmScreen / AlertScreen / BackupConfirmScreen.
  */
 public final class KarmaBetaNoticeScreen extends Screen {
     private final Screen parent;
@@ -26,19 +28,22 @@ public final class KarmaBetaNoticeScreen extends Screen {
         int cx = this.width / 2;
         int cy = this.height / 2;
 
-        betaCheckbox = Checkbox.builder(
-                        Component.literal("Включить бета-функции (хотсвап модов, треб. перезагрузка)"),
-                        this.font)
-                .pos(cx - 150, cy + 4)
+        Component cbLabel = Component.literal("Включить бета-функции (хотсвап модов)");
+        int cbWidth = 24 + this.font.width(cbLabel);
+        betaCheckbox = Checkbox.builder(cbLabel, this.font)
+                .pos(cx - cbWidth / 2, cy + 6)
                 .selected(KarmaBetaConfig.isBetaEnabled())
                 .build();
         addRenderableWidget(betaCheckbox);
 
+        // Vanilla ConfirmScreen button spacing: two balanced buttons centered horizontally
+        int totalW = 308;
+        int left = cx - totalW / 2;
+        int btnY = cy + 38;
         addRenderableWidget(Button.builder(Component.literal("Ок"), b -> confirm(false))
-                .bounds(cx - 150, cy + 36, 100, 20).build());
-
-        addRenderableWidget(Button.builder(Component.literal("Ок и не показывать снова"), b -> confirm(true))
-                .bounds(cx - 42, cy + 36, 192, 20).build());
+                .bounds(left, btnY, 150, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Не показывать снова"), b -> confirm(true))
+                .bounds(left + 158, btnY, 150, 20).build());
     }
 
     private void confirm(boolean hideForever) {
@@ -53,15 +58,13 @@ public final class KarmaBetaNoticeScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        g.fill(0, 0, this.width, this.height, 0xCC101520);
+        super.render(g, mouseX, mouseY, partialTick);
         int cx = this.width / 2;
         int cy = this.height / 2;
-        g.fill(cx - 170, cy - 64, cx + 170, cy + 70, 0xF0202838);
-        g.fill(cx - 170, cy - 64, cx + 170, cy - 62, 0xFFE6A23C);
-        g.drawCenteredString(this.font, "§e⚠ " + this.title.getString(), cx, cy - 48, 0xFFFFFF);
-        g.drawCenteredString(this.font, "Эта версия — тестовый билд.", cx, cy - 28, 0xFFFFFF);
-        g.drawCenteredString(this.font, "Некоторые функции могут работать нестабильно.", cx, cy - 14, 0xCCCCCC);
-        super.render(g, mouseX, mouseY, partialTick);
+        g.drawCenteredString(this.font, "§e§l" + this.title.getString(), cx, cy - 52, 0xFFFFFF);
+        g.drawCenteredString(this.font, "Эта версия — тестовый билд.", cx, cy - 30, 0xFFFFFF);
+        g.drawCenteredString(this.font, "Некоторые функции могут работать нестабильно.", cx, cy - 16, 0xAAAAAA);
+        g.drawCenteredString(this.font, "§7(Для бета-функций требуется перезагрузка)", cx, cy + 26, 0xAAAAAA);
     }
 
     @Override
