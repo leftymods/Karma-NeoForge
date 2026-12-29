@@ -59,8 +59,8 @@ public final class KarmaUpdateChecker {
     private KarmaUpdateChecker() {}
 
     public static void watchStartup(Path root) {
-        KarmaClientDefaults.applyOnce(root);
         Path patch = findPatchJson(root);
+        KarmaClientDefaults.applyOnce(root, patch, normalize(currentVersion()));
         if (patch == null) return;
         Path instance = patch.toAbsolutePath().getParent().getParent();
         net.neoforged.neoforge.internal.KarmaTrial.watch(root, normalize(currentVersion()), List.of(patch, instance.resolve("mmc-pack.json"), instance.resolve("instance.cfg")));
