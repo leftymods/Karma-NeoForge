@@ -183,6 +183,13 @@ public final class KarmaUpdateChecker {
                         throw new IllegalStateException("no installer jar for standard launcher update");
                     }
                     Path finalInst = instFile;
+                    // Keep base installer & universal JARs in libraries/ so future .kdl delta updates work on TLauncher too.
+                    Path stdVersionDir = gameDir.resolve("libraries/net/neoforged/neoforge").resolve(newVer);
+                    Files.createDirectories(stdVersionDir);
+                    copy(finalInst, stdVersionDir.resolve("neoforge-" + newVer + "-installer.jar"));
+                    if (uniFile != null) {
+                        copy(uniFile, stdVersionDir.resolve("neoforge-" + newVer + "-universal.jar"));
+                    }
                     Path installLog = updates.resolve("install-" + newVer + ".log");
                     Path javaBin = Path.of(System.getProperty("java.home"), "bin",
                             java.io.File.separatorChar == '\\' ? "javaw.exe" : "java");
