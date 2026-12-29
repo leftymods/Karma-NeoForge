@@ -101,10 +101,13 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
         g.drawCenteredString(this.font, this.title, cx, cy - 82, 0xFFFFFF);
         if (beta != initialBeta || customJava != initialCustomJava || vulkan != initialVulkan || ferrite != initialFerrite) {
             g.drawCenteredString(this.font, "§eТребуется перезагрузка игры для применения изменений.", cx, cy - 62, 0xFFFFFF);
+        } else if (net.neoforged.neoforge.client.KarmaClientDefaults.wasZinkInstalledThisRun()) {
+            g.drawCenteredString(this.font, "§aVulkan (Zink) установлен — перезапустите игру для активации.", cx, cy - 62, 0xFFFFFF);
         } else {
             String backend = net.neoforged.neoforge.internal.KarmaVulkanBackend.activeStatusLabel();
+            String rust = net.neoforged.neoforge.internal.KarmaRustRuntime.isLoaded() ? "§aRust" : "§7Java";
             String mem = net.neoforged.neoforge.internal.KarmaMemoryOptimizer.statusSummary();
-            g.drawCenteredString(this.font, "§7Бэкенд: " + backend + " | " + mem, cx, cy - 62, 0xCCCCCC);
+            g.drawCenteredString(this.font, "§7" + backend + " | " + rust + " §7| " + mem, cx, cy - 62, 0xCCCCCC);
         }
     }
 

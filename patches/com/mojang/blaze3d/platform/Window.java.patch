@@ -1,6 +1,23 @@
 --- a/com/mojang/blaze3d/platform/Window.java
 +++ b/com/mojang/blaze3d/platform/Window.java
-@@ -86,7 +_,8 @@
+@@ -58,6 +_,9 @@
+     private boolean dirty;
+     private int framerateLimit;
+     private boolean vsync;
++    private boolean pendingZinkResize;
++    private long lastResizeEventNanos;
++    private long lastAppliedResizeNanos;
+ 
+     public Window(WindowEventHandler p_85372_, ScreenManager p_85373_, DisplayData p_85374_, @Nullable String p_85375_, String p_85376_) {
+         this.screenManager = p_85373_;
+@@ -80,13 +_,15 @@
+         this.windowedWidth = this.width = p_85374_.width > 0 ? p_85374_.width : 1;
+         this.windowedHeight = this.height = p_85374_.height > 0 ? p_85374_.height : 1;
+         GLFW.glfwDefaultWindowHints();
++        net.neoforged.neoforge.internal.KarmaVulkanBackend.configureBeforeGl(java.nio.file.Path.of(".").toAbsolutePath().normalize());
+         GLFW.glfwWindowHint(139265, 196609);
+         GLFW.glfwWindowHint(139275, 221185);
+         GLFW.glfwWindowHint(139266, 3);
          GLFW.glfwWindowHint(139267, 2);
          GLFW.glfwWindowHint(139272, 204801);
          GLFW.glfwWindowHint(139270, 1);
@@ -10,7 +27,7 @@
          if (monitor != null) {
              VideoMode videomode = monitor.getPreferredVidMode(this.fullscreen ? this.preferredFullscreenVideoMode : Optional.empty());
              this.windowedX = this.x = monitor.getX() + videomode.getWidth() / 2 - this.width / 2;
-@@ -98,6 +_,7 @@
+@@ -98,9 +_,11 @@
              this.windowedX = this.x = aint1[0];
              this.windowedY = this.y = aint[0];
          }
@@ -18,6 +35,10 @@
  
          GLFW.glfwMakeContextCurrent(this.window);
          GL.createCapabilities();
++        net.neoforged.neoforge.internal.KarmaVulkanBackend.reportGlRenderer(org.lwjgl.opengl.GL11.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER));
+         int i = RenderSystem.maxSupportedTextureSize();
+         GLFW.glfwSetWindowSizeLimits(this.window, -1, -1, i, i);
+         this.setMode();
 @@ -202,8 +_,10 @@
      }
  
@@ -30,6 +51,27 @@
          LOGGER.error("########## GL ERROR ##########");
          LOGGER.error("@ {}", this.errorSection);
          LOGGER.error("{}: {}", p_85383_, s);
+@@ -240,11 +_,18 @@
+         if (p_85416_ == this.window) {
+             int i = this.getWidth();
+             int j = this.getHeight();
+-            if (p_85417_ != 0 && p_85418_ != 0) {
++            if (p_85417_ > 0 && p_85418_ > 0) {
+                 this.framebufferWidth = p_85417_;
+                 this.framebufferHeight = p_85418_;
+                 if (this.getWidth() != i || this.getHeight() != j) {
+-                    this.eventHandler.resizeDisplay();
++                    if (net.neoforged.neoforge.internal.KarmaVulkanBackend.isZinkActive()) {
++                        // Debounce rapid Windows border-drag resizes so Zink doesn't thrash Vulkan swapchain/FBO heaps.
++                        this.pendingZinkResize = true;
++                        this.lastResizeEventNanos = System.nanoTime();
++                    } else {
++                        GlStateManager.invalidateViewportAndScissor();
++                        this.eventHandler.resizeDisplay();
++                    }
+                 }
+             }
+         }
 @@ -256,6 +_,7 @@
          GLFW.glfwGetFramebufferSize(this.window, aint, aint1);
          this.framebufferWidth = aint[0] > 0 ? aint[0] : 1;
@@ -38,3 +80,33 @@
      }
  
      private void onResize(long p_85428_, int p_85429_, int p_85430_) {
+@@ -285,6 +_,16 @@
+ 
+     public void updateDisplay() {
+         RenderSystem.flipFrame(this.window);
++        if (this.pendingZinkResize && this.framebufferWidth > 0 && this.framebufferHeight > 0) {
++            long now = System.nanoTime();
++            if (now - this.lastResizeEventNanos >= 80_000_000L || now - this.lastAppliedResizeNanos >= 160_000_000L) {
++                this.pendingZinkResize = false;
++                this.lastAppliedResizeNanos = now;
++                org.lwjgl.opengl.GL11.glFinish();
++                GlStateManager.invalidateViewportAndScissor();
++                this.eventHandler.resizeDisplay();
++            }
++        }
+         if (this.fullscreen != this.actuallyFullscreen) {
+             this.actuallyFullscreen = this.fullscreen;
+             this.updateFullscreen(this.vsync);
+@@ -364,7 +_,12 @@
+         RenderSystem.assertOnRenderThread();
+ 
+         try {
++            this.pendingZinkResize = false;
+             this.setMode();
++            if (net.neoforged.neoforge.internal.KarmaVulkanBackend.isZinkActive()) {
++                org.lwjgl.opengl.GL11.glFinish();
++            }
++            GlStateManager.invalidateViewportAndScissor();
+             this.eventHandler.resizeDisplay();
+             this.updateVsync(p_85432_);
+             this.updateDisplay();

@@ -21,29 +21,39 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import javax.swing.BorderFactory;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.SwingUtilities;
+import net.neoforged.neoforge.internal.KarmaBetaConfig;
+import net.neoforged.neoforge.internal.KarmaVulkanBackend;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * Applies safe, one-time Karma performance defaults to a client instance,
- * and self-installs the bundled earlydisplay-4.0.45-karma.jar after an OTA upgrade from 306.
+ * self-installs the bundled earlydisplay-4.0.45-karma.jar after an OTA upgrade from 306,
+ * and downloads the Mesa3D Zink runtime for Vulkan-on-OpenGL when missing.
  */
 public final class KarmaClientDefaults {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaClientDefaults.class);
     private static final AtomicBoolean APPLIED = new AtomicBoolean(false);
+    private static volatile boolean zinkInstalledThisRun = false;
     private static final String MARKER = ".karma-perf-defaults-v1";
     private static final String GC_MARKER = ".karma-gc-defaults-v2";
-    private static final String G1_TUNING_FLAGS = "-XX:G1HeapRegionSize=16M -XX:InitiatingHeapOccupancyPercent=35 -XX:G1ReservePercent=15 -XX:MaxGCPauseMillis=25";
+    private static final String G1_TUNING_FLAGS = "-XX:G1HeapRegionSize=16M -XX:InitiatingHeapOccupancyPercent=35 -XX:G1ReservePercent=15 -XX:MaxGCPauseMillis=25 -XX:+ParallelRefProcEnabled -XX:+UseStringDeduplication -XX:+DisableExplicitGC";
     private static final String ED_REL = "net/neoforged/fancymodloader/earlydisplay/4.0.45-karma/earlydisplay-4.0.45-karma.jar";
     private static final String ED_COORD = "net.neoforged.fancymodloader:earlydisplay:4.0.45-karma";
 
     private KarmaClientDefaults() {}
+
+    public static boolean wasZinkInstalledThisRun() {
+        return zinkInstalledThisRun;
+    }
 
     public static void applyOnce(Path gameDir) {
         applyOnce(gameDir, null, null);
@@ -73,6 +83,112 @@ public final class KarmaClientDefaults {
             ensureEarlyDisplayForPrism(patchJson, version);
         }
         applyGcTuningOnce(gameDir, patchJson, version);
+        ensureZinkRuntime(gameDir, version);
+    }
+
+    /**
+     * Downloads and extracts Mesa3D Zink (opengl32.dll + libgallium_wgl.dll) into <gameDir>/karma-vulkan/
+     * when Vulkan is enabled and the runtime is missing. Takes effect on the next launch.
+     */
+    private static void ensureZinkRuntime(Path gameDir, String version) {
+        try {
+            if (!KarmaVulkanBackend.isWindows() || !KarmaVulkanBackend.isSystemVulkanAvailable()) return;
+            if (!KarmaBetaConfig.isVulkanEnabled()) return;
+            if (KarmaVulkanBackend.isZinkRuntimeInstalled(gameDir)) return;
+
+            String verUrl = (version != null && !version.isBlank())
+                    ? "https://github.com/leftymods/Karma-NeoForge/releases/download/v" + version + "/karma-vulkan-zink.zip"
+                    : null;
+            String latestUrl = "https://github.com/leftymods/Karma-NeoForge/releases/latest/download/karma-vulkan-zink.zip";
+            JDialog dialog = showDownloadDialog("Karma NeoForge", "Скачиваю Vulkan (Zink)...");
+            try {
+                Path zip = null;
+                if (verUrl != null) zip = downloadZip(verUrl, gameDir, version);
+                if (zip == null) zip = downloadZip(latestUrl, gameDir, version);
+                if (zip == null) {
+                    LOGGER.warn("Could not download karma-vulkan-zink.zip; Vulkan/Zink will use OpenGL fallback");
+                    return;
+                }
+                try {
+                    extractZinkZip(zip, KarmaVulkanBackend.zinkDir(gameDir));
+                } finally {
+                    Files.deleteIfExists(zip);
+                }
+                if (KarmaVulkanBackend.isZinkRuntimeInstalled(gameDir)) {
+                    zinkInstalledThisRun = true;
+                    LOGGER.info("Installed Vulkan/Zink runtime into {} (takes effect on next launch)", KarmaVulkanBackend.zinkDir(gameDir));
+                }
+            } finally {
+                closeDialog(dialog);
+            }
+        } catch (Exception e) {
+            LOGGER.warn("Could not install Vulkan/Zink runtime: {}", e.getMessage());
+        }
+    }
+
+    private static Path downloadZip(String url, Path gameDir, String version) {
+        Path tmp = null;
+        try {
+            Files.createDirectories(gameDir);
+            tmp = Files.createTempFile(gameDir, "karma-zink-dl-", ".zip");
+            HttpClient client = HttpClient.newBuilder()
+                    .followRedirects(HttpClient.Redirect.NORMAL)
+                    .connectTimeout(Duration.ofSeconds(15))
+                    .build();
+            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofSeconds(120))
+                    .header("User-Agent", "Karma-NeoForge/" + (version == null ? "dev" : version))
+                    .GET()
+                    .build();
+            HttpResponse<Path> resp = client.send(req, HttpResponse.BodyHandlers.ofFile(tmp));
+            if (resp.statusCode() == 200 && Files.size(tmp) > 5_000_000L) {
+                return tmp;
+            }
+            LOGGER.warn("Zink runtime download returned HTTP {} ({} bytes) for {}", resp.statusCode(), Files.size(tmp), url);
+            Files.deleteIfExists(tmp);
+        } catch (Exception e) {
+            LOGGER.warn("Failed to download {}: {}", url, e.getMessage());
+            if (tmp != null) {
+                try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+            }
+        }
+        return null;
+    }
+
+    private static void extractZinkZip(Path zipFile, Path targetDir) throws IOException {
+        Files.createDirectories(targetDir);
+        try (ZipFile zip = new ZipFile(zipFile.toFile())) {
+            extractZipEntry(zip, "opengl32.dll", targetDir.resolve("opengl32.dll"), 100_000L);
+            extractZipEntry(zip, "libgallium_wgl.dll", targetDir.resolve("libgallium_wgl.dll"), 10_000_000L);
+        }
+    }
+
+    private static void extractZipEntry(ZipFile zip, String fileName, Path target, long minSize) throws IOException {
+        ZipEntry found = null;
+        var entries = zip.entries();
+        while (entries.hasMoreElements()) {
+            ZipEntry e = entries.nextElement();
+            if (!e.isDirectory() && e.getName().replace('\\', '/').endsWith("/" + fileName) || e.getName().equalsIgnoreCase(fileName)) {
+                found = e;
+                break;
+            }
+        }
+        if (found == null) {
+            throw new IOException("Missing " + fileName + " in Zink archive");
+        }
+        if (found.getSize() > 0 && found.getSize() < minSize) {
+            throw new IOException("Unexpected size for " + fileName + ": " + found.getSize());
+        }
+        Path tmp = Files.createTempFile(target.getParent(), "karma-zink-", ".tmp");
+        try (InputStream in = zip.getInputStream(found)) {
+            Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+            if (Files.size(tmp) < minSize) {
+                throw new IOException("Extracted " + fileName + " is too small: " + Files.size(tmp));
+            }
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
     }
 
     /**

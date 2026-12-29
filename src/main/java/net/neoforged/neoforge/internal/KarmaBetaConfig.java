@@ -3,6 +3,7 @@ package net.neoforged.neoforge.internal;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
@@ -10,24 +11,28 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Stores Karma experimental/beta settings (hot-swap mod manager toggle and beta notice dismissal).
+ * Stores Karma experimental/beta settings (hot-swap mod manager toggle, Vulkan/Zink,
+ * Rust runtime and Ferrite-mode memory optimizer).
  * - Client: <gameDir>/config/karma-experimental.properties
  * - Server: <serverDir>/karma-experimental.properties (right next to eula.txt and server.properties)
  */
 public final class KarmaBetaConfig {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaBetaConfig.class);
     public static final String FILE_NAME = "karma-experimental.properties";
+    private static final String DEFAULT_MARKER = ".karma-defaults-v3";
     private static final String KEY_BETA = "betaFeaturesEnabled";
     private static final String KEY_HIDE_NOTICE = "hideBetaNotice";
     private static final String KEY_CUSTOM_JAVA = "customJavaEnabled";
     private static final String KEY_VULKAN = "vulkanEnabled";
     private static final String KEY_FERRITE = "ferriteModeEnabled";
 
+    private static volatile boolean loaded = false;
+    private static volatile boolean activeIsServer = false;
     private static volatile boolean betaEnabled = false;
     private static volatile boolean hideNotice = false;
-    private static volatile boolean customJavaEnabled = false;
-    private static volatile boolean vulkanEnabled = false;
-    private static volatile boolean ferriteModeEnabled = false;
+    private static volatile boolean customJavaEnabled = true;
+    private static volatile boolean vulkanEnabled = true;
+    private static volatile boolean ferriteModeEnabled = true;
     private static volatile Path activeFile;
 
     private KarmaBetaConfig() {}
@@ -37,6 +42,12 @@ public final class KarmaBetaConfig {
         load(gameDir.resolve("config").resolve(FILE_NAME), false);
     }
 
+    public static void loadClientIfNeeded(Path gameDir) {
+        if (!loaded && gameDir != null) {
+            loadClient(gameDir);
+        }
+    }
+
     public static void loadServer(Path serverDir) {
         if (serverDir == null) return;
         load(serverDir.resolve(FILE_NAME), true);
@@ -44,8 +55,12 @@ public final class KarmaBetaConfig {
 
     private static synchronized void load(Path file, boolean isServer) {
         activeFile = file;
-        Properties props = new Properties();
+        activeIsServer = isServer;
+        loaded = true;
+        Path marker = file.getParent() != null ? file.getParent().resolve(DEFAULT_MARKER) : null;
+        boolean migrated = false;
         if (Files.isRegularFile(file)) {
+            Properties props = new Properties();
             try (InputStream in = Files.newInputStream(file)) {
                 props.load(in);
             } catch (IOException e) {
@@ -53,16 +68,38 @@ public final class KarmaBetaConfig {
             }
             betaEnabled = Boolean.parseBoolean(props.getProperty(KEY_BETA, "false"));
             hideNotice = Boolean.parseBoolean(props.getProperty(KEY_HIDE_NOTICE, "false"));
-            customJavaEnabled = Boolean.parseBoolean(props.getProperty(KEY_CUSTOM_JAVA, "false"));
-            vulkanEnabled = Boolean.parseBoolean(props.getProperty(KEY_VULKAN, "false"));
-            ferriteModeEnabled = Boolean.parseBoolean(props.getProperty(KEY_FERRITE, "false"));
+            customJavaEnabled = Boolean.parseBoolean(props.getProperty(KEY_CUSTOM_JAVA, "true"));
+            vulkanEnabled = Boolean.parseBoolean(props.getProperty(KEY_VULKAN, "true"));
+            ferriteModeEnabled = Boolean.parseBoolean(props.getProperty(KEY_FERRITE, "true"));
+            if (marker == null || !Files.exists(marker)) {
+                // One-time migration: turn on Vulkan/Zink, Rust runtime and Ferrite mode by default
+                // for existing installations while preserving betaFeaturesEnabled/hideBetaNotice.
+                customJavaEnabled = true;
+                ferriteModeEnabled = true;
+                if (!isServer) {
+                    vulkanEnabled = true;
+                }
+                migrated = true;
+                save(file, isServer);
+            }
         } else {
             betaEnabled = false;
             hideNotice = false;
-            customJavaEnabled = false;
-            vulkanEnabled = false;
-            ferriteModeEnabled = false;
+            customJavaEnabled = true;
+            vulkanEnabled = true;
+            ferriteModeEnabled = true;
             save(file, isServer);
+        }
+        if (marker != null && !Files.exists(marker)) {
+            try {
+                Files.createDirectories(marker.getParent());
+                Files.writeString(marker, "v3\n", StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                LOGGER.warn("Failed to write {}: {}", marker, e.getMessage());
+            }
+        }
+        if (migrated) {
+            LOGGER.info("Migrated {} to enable customJavaEnabled, vulkanEnabled and ferriteModeEnabled by default", file.getFileName());
         }
         LOGGER.info("Loaded {} (betaFeaturesEnabled={}, hideBetaNotice={}, customJavaEnabled={}, vulkanEnabled={}, ferriteModeEnabled={})",
                 file.getFileName(), betaEnabled, hideNotice, customJavaEnabled, vulkanEnabled, ferriteModeEnabled);
@@ -121,7 +158,7 @@ public final class KarmaBetaConfig {
 
     private static void saveCurrent() {
         if (activeFile != null) {
-            save(activeFile, activeFile.getParent() != null && !"config".equals(activeFile.getParent().getFileName().toString()));
+            save(activeFile, activeIsServer);
         }
     }
 

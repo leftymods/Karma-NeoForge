@@ -199,7 +199,7 @@ neoDev {
             if (karmaExpFile.isFile() && karmaZinkDll.isFile()) {
                 def kp = new Properties()
                 karmaExpFile.withInputStream { kp.load(it) }
-                if (Boolean.parseBoolean(kp.getProperty("vulkanEnabled", "false"))) {
+                if (Boolean.parseBoolean(kp.getProperty("vulkanEnabled", "true"))) {
                     def oldPath = System.getenv("PATH") ?: ""
                     environment("PATH", karmaZinkDll.parentFile.absolutePath + File.pathSeparator + oldPath)
                     environment("GALLIUM_DRIVER", "zink")

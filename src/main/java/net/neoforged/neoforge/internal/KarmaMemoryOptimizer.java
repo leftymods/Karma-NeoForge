@@ -12,7 +12,7 @@ import org.slf4j.LoggerFactory;
 /**
  * Built-in experimental memory optimizer modeled after FerriteCore 7.0.3 techniques
  * (currently: BakedQuad vertex-array deduplication with post-reload cache cleanup).
- * Disabled by default; controlled by ferriteModeEnabled in config/karma-experimental.properties.
+ * Enabled by default; controlled by ferriteModeEnabled in config/karma-experimental.properties.
  */
 public final class KarmaMemoryOptimizer {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaMemoryOptimizer.class);

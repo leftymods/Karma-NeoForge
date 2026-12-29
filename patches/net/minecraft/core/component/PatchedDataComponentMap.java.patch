@@ -1,6 +1,15 @@
 --- a/net/minecraft/core/component/PatchedDataComponentMap.java
 +++ b/net/minecraft/core/component/PatchedDataComponentMap.java
-@@ -64,6 +_,7 @@
+@@ -58,12 +_,16 @@
+     @Nullable
+     @Override
+     public <T> T get(DataComponentType<? extends T> p_331587_) {
++        if (this.patch.isEmpty()) {
++            return this.prototype.get(p_331587_);
++        }
+         Optional<? extends T> optional = (Optional<? extends T>)this.patch.get(p_331587_);
+         return (T)(optional != null ? optional.orElse(null) : this.prototype.get(p_331587_));
+     }
  
      @Nullable
      public <T> T set(DataComponentType<? super T> p_330791_, @Nullable T p_330369_) {

@@ -1,0 +1,31 @@
+--- a/net/minecraft/util/SimpleBitStorage.java
++++ b/net/minecraft/util/SimpleBitStorage.java
+@@ -207,6 +_,8 @@
+     private final int divideMul;
+     private final int divideAdd;
+     private final int divideShift;
++    private final long divideMulLong;
++    private final long divideAddLong;
+ 
+     public SimpleBitStorage(int p_198164_, int p_198165_, int[] p_198166_) {
+         this(p_198164_, p_198165_);
+@@ -251,6 +_,8 @@
+         this.divideMul = MAGIC[i + 0];
+         this.divideAdd = MAGIC[i + 1];
+         this.divideShift = MAGIC[i + 2];
++        this.divideMulLong = Integer.toUnsignedLong(this.divideMul);
++        this.divideAddLong = Integer.toUnsignedLong(this.divideAdd);
+         int j = (p_184725_ + this.valuesPerLong - 1) / this.valuesPerLong;
+         if (p_184726_ != null) {
+             if (p_184726_.length != j) {
+@@ -264,9 +_,7 @@
+     }
+ 
+     private int cellIndex(int p_184740_) {
+-        long i = Integer.toUnsignedLong(this.divideMul);
+-        long j = Integer.toUnsignedLong(this.divideAdd);
+-        return (int)((long)p_184740_ * i + j >> 32 >> this.divideShift);
++        return (int)((long)p_184740_ * this.divideMulLong + this.divideAddLong >> 32 >> this.divideShift);
+     }
+ 
+     @Override

@@ -646,6 +646,16 @@ public final class KarmaUpdateChecker {
             @Nullable String fallbackUrl) {
         String url = replaceNeoForgePath(oldUrl, newPath);
         if (url == null) url = replaceNeoForgePath(oldTemplate, newPath);
+        // Never emit a stale file: URL pointing to a missing drive/path (e.g. D:/ after moving to C:/).
+        if (url != null && url.regionMatches(true, 0, "file:", 0, 5)) {
+            try {
+                if (!Files.isRegularFile(Path.of(URI.create(url)))) {
+                    return fallbackUrl;
+                }
+            } catch (Exception ignored) {
+                return fallbackUrl;
+            }
+        }
         return url != null ? url : fallbackUrl;
     }
 

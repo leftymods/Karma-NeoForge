@@ -3,11 +3,15 @@ package karma.installer;
 import com.google.gson.*;
 import java.awt.GraphicsEnvironment;
 import java.io.*;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.jar.JarFile;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import javax.swing.*;
 import net.minecraftforge.installer.SimpleInstaller;
 
@@ -93,6 +97,16 @@ public final class KarmaInstaller {
         Path profiles = dir.resolve("launcher_profiles.json");
         if (Files.notExists(profiles) && Files.notExists(dir.resolve("launcher_profiles_microsoft_store.json"))) {
             Files.write(profiles, "{\"profiles\":{}}".getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE_NEW);
+        }
+        try {
+            InputStream profIn = KarmaInstaller.class.getResourceAsStream("/install_profile.json");
+            if (profIn != null) {
+                JsonObject profile = read(profIn);
+                String version = value(profile, "version").replaceFirst("^neoforge-", "");
+                ensureZinkRuntime(dir, version);
+            }
+        } catch (Exception ex) {
+            System.out.println("Karma Zink pre-install skipped: " + ex.getMessage());
         }
     }
 
@@ -257,6 +271,107 @@ public final class KarmaInstaller {
             throw ex;
         }
         System.out.println("Installed Karma " + version + "; backup: " + backup);
+        ensureZinkRuntime(instance.resolve("minecraft"), version);
+    }
+
+    private static void ensureZinkRuntime(Path gameDir, String version) {
+        try {
+            String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+            if (!os.contains("win")) return;
+            String winDir = System.getenv("SystemRoot");
+            if (winDir == null || winDir.trim().isEmpty()) winDir = "C:\\Windows";
+            if (!Files.isRegularFile(Paths.get(winDir, "System32", "vulkan-1.dll"))) return;
+            Path zinkDir = gameDir.resolve("karma-vulkan");
+            if (Files.isRegularFile(zinkDir.resolve("opengl32.dll"))
+                    && Files.isRegularFile(zinkDir.resolve("libgallium_wgl.dll"))) {
+                return;
+            }
+            Files.createDirectories(zinkDir);
+            String verUrl = (version != null && !version.trim().isEmpty())
+                    ? "https://github.com/leftymods/Karma-NeoForge/releases/download/v" + version + "/karma-vulkan-zink.zip"
+                    : null;
+            String latestUrl = "https://github.com/leftymods/Karma-NeoForge/releases/latest/download/karma-vulkan-zink.zip";
+            Path zip = null;
+            if (verUrl != null) zip = downloadZinkZip(verUrl, gameDir, version);
+            if (zip == null) zip = downloadZinkZip(latestUrl, gameDir, version);
+            if (zip == null) {
+                System.out.println("Karma Zink runtime download skipped (will retry on game launch).");
+                return;
+            }
+            try (ZipFile zf = new ZipFile(zip.toFile())) {
+                extractZipEntry(zf, "opengl32.dll", zinkDir.resolve("opengl32.dll"), 100000L);
+                extractZipEntry(zf, "libgallium_wgl.dll", zinkDir.resolve("libgallium_wgl.dll"), 10000000L);
+                System.out.println("Installed Karma Vulkan/Zink runtime to " + zinkDir);
+            } finally {
+                Files.deleteIfExists(zip);
+            }
+        } catch (Exception ex) {
+            System.out.println("Karma Zink runtime install skipped: " + ex.getMessage());
+        }
+    }
+
+    private static Path downloadZinkZip(String urlStr, Path gameDir, String version) {
+        Path tmp = null;
+        try {
+            tmp = Files.createTempFile(gameDir, "karma-zink-dl-", ".zip");
+            String current = urlStr;
+            for (int redirects = 0; redirects < 6; redirects++) {
+                HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(90000);
+                conn.setRequestProperty("User-Agent", "Karma-NeoForge-Installer/" + (version == null ? "dev" : version));
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    if (loc == null || loc.trim().isEmpty()) break;
+                    current = new URL(new URL(current), loc).toString();
+                    continue;
+                }
+                if (code != 200) {
+                    conn.disconnect();
+                    break;
+                }
+                try (InputStream in = conn.getInputStream()) {
+                    Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+                } finally {
+                    conn.disconnect();
+                }
+                if (Files.size(tmp) > 5000000L) return tmp;
+                break;
+            }
+            Files.deleteIfExists(tmp);
+        } catch (Exception ex) {
+            if (tmp != null) {
+                try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+            }
+        }
+        return null;
+    }
+
+    private static void extractZipEntry(ZipFile zip, String fileName, Path target, long minSize) throws IOException {
+        ZipEntry found = null;
+        Enumeration<? extends ZipEntry> entries = zip.entries();
+        while (entries.hasMoreElements()) {
+            ZipEntry e = entries.nextElement();
+            if (!e.isDirectory()) {
+                String n = e.getName().replace('\\', '/');
+                if (n.equalsIgnoreCase(fileName) || n.toLowerCase(Locale.ROOT).endsWith("/" + fileName.toLowerCase(Locale.ROOT))) {
+                    found = e;
+                    break;
+                }
+            }
+        }
+        if (found == null) throw new IOException("Missing " + fileName + " in Zink archive");
+        Path tmp = Files.createTempFile(target.getParent(), "karma-zink-", ".tmp");
+        try (InputStream in = zip.getInputStream(found)) {
+            Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+            if (Files.size(tmp) < minSize) throw new IOException("Unexpected size for " + fileName + ": " + Files.size(tmp));
+            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
     }
 
     private static void copy(InputStream source, Path target) throws IOException {

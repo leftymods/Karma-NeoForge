@@ -137,13 +137,14 @@
  
          for (Block block : BuiltInRegistries.BLOCK) {
              block.getStateDefinition().getPossibleStates().forEach(p_250633_ -> {
-@@ -247,6 +_,9 @@
+@@ -247,6 +_,10 @@
          this.bakedRegistry = modelbakery.getBakedTopLevelModels();
          this.modelGroups = modelbakery.getModelGroups();
          this.missingModel = p_248996_.missingModel;
 +        this.modelBakery = modelbakery;
 +        net.neoforged.neoforge.client.ClientHooks.onModelBake(this, this.bakedRegistry, modelbakery);
 +        modelbakery.releaseTemporaryCaches();
++        net.neoforged.neoforge.internal.KarmaMemoryOptimizer.clearReloadCaches();
          p_251960_.popPush("cache");
          this.blockModelShaper.replaceCache(p_248996_.modelCache);
          p_251960_.pop();

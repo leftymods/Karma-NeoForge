@@ -206,6 +206,24 @@
              private static final int SUPPORT_TYPE_COUNT = SupportType.values().length;
              protected final boolean solidRender;
              final boolean propagatesSkylightDown;
+@@ -884,11 +_,15 @@
+                     VoxelShape voxelshape = block.getOcclusionShape(p_60853_, EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+ 
+                     for (Direction direction : DIRECTIONS) {
+-                        this.occlusionShapes[direction.ordinal()] = Shapes.getFaceShape(voxelshape, direction);
++                        this.occlusionShapes[direction.ordinal()] = net.neoforged.neoforge.internal.KarmaMemoryOptimizer.dedupShape(
++                            Shapes.getFaceShape(voxelshape, direction)
++                        );
+                     }
+                 }
+ 
+-                this.collisionShape = block.getCollisionShape(p_60853_, EmptyBlockGetter.INSTANCE, BlockPos.ZERO, CollisionContext.empty());
++                this.collisionShape = net.neoforged.neoforge.internal.KarmaMemoryOptimizer.dedupShape(
++                    block.getCollisionShape(p_60853_, EmptyBlockGetter.INSTANCE, BlockPos.ZERO, CollisionContext.empty())
++                );
+                 if (!this.collisionShape.isEmpty() && p_60853_.hasOffsetFunction()) {
+                     throw new IllegalStateException(
+                         String.format(
 @@ -959,11 +_,12 @@
          PushReaction pushReaction = PushReaction.NORMAL;
          boolean spawnTerrainParticles = true;

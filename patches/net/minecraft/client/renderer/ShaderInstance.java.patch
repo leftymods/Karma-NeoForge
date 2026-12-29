@@ -55,3 +55,18 @@
                                  return "#error " + ioexception.getMessage();
                              }
                          }
+@@ -254,11 +_,11 @@
+ 
+         for (int j = 0; j < this.samplerLocations.size(); j++) {
+             String s = this.samplerNames.get(j);
+-            if (this.samplerMap.get(s) != null) {
+-                int k = Uniform.glGetUniformLocation(this.programId, s);
++            Object object = this.samplerMap.get(s);
++            if (object != null) {
++                int k = this.samplerLocations.get(j);
+                 Uniform.uploadInteger(k, j);
+                 RenderSystem.activeTexture(33984 + j);
+-                Object object = this.samplerMap.get(s);
+                 int l = -1;
+                 if (object instanceof RenderTarget) {
+                     l = ((RenderTarget)object).getColorTextureId();

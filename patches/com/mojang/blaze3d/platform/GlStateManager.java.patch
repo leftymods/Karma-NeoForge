@@ -1,9 +1,92 @@
 --- a/com/mojang/blaze3d/platform/GlStateManager.java
 +++ b/com/mojang/blaze3d/platform/GlStateManager.java
-@@ -945,4 +_,53 @@
+@@ -44,6 +_,23 @@
+         .mapToObj(p_157120_ -> new GlStateManager.TextureState())
+         .toArray(GlStateManager.TextureState[]::new);
+     private static final GlStateManager.ColorMask COLOR_MASK = new GlStateManager.ColorMask();
++    private static int cachedBlendEquation = -1;
++    private static int cachedScissorX = Integer.MIN_VALUE;
++    private static int cachedScissorY = Integer.MIN_VALUE;
++    private static int cachedScissorW = -1;
++    private static int cachedScissorH = -1;
++
++    /** Resets cached viewport/scissor state after a framebuffer resize or swapchain recreation. */
++    public static void invalidateViewportAndScissor() {
++        cachedScissorX = Integer.MIN_VALUE;
++        cachedScissorY = Integer.MIN_VALUE;
++        cachedScissorW = -1;
++        cachedScissorH = -1;
++        GlStateManager.Viewport.INSTANCE.x = Integer.MIN_VALUE;
++        GlStateManager.Viewport.INSTANCE.y = Integer.MIN_VALUE;
++        GlStateManager.Viewport.INSTANCE.width = -1;
++        GlStateManager.Viewport.INSTANCE.height = -1;
++    }
+ 
+     public static void _disableScissorTest() {
+         RenderSystem.assertOnRenderThreadOrInit();
+@@ -57,7 +_,13 @@
+ 
+     public static void _scissorBox(int p_84169_, int p_84170_, int p_84171_, int p_84172_) {
+         RenderSystem.assertOnRenderThreadOrInit();
+-        GL20.glScissor(p_84169_, p_84170_, p_84171_, p_84172_);
++        if (p_84169_ != cachedScissorX || p_84170_ != cachedScissorY || p_84171_ != cachedScissorW || p_84172_ != cachedScissorH) {
++            cachedScissorX = p_84169_;
++            cachedScissorY = p_84170_;
++            cachedScissorW = p_84171_;
++            cachedScissorH = p_84172_;
++            GL20.glScissor(p_84169_, p_84170_, p_84171_, p_84172_);
++        }
+     }
+ 
+     public static void _disableDepthTest() {
+@@ -118,7 +_,10 @@
+ 
+     public static void _blendEquation(int p_84380_) {
+         RenderSystem.assertOnRenderThread();
+-        GL14.glBlendEquation(p_84380_);
++        if (p_84380_ != cachedBlendEquation) {
++            cachedBlendEquation = p_84380_;
++            GL14.glBlendEquation(p_84380_);
++        }
+     }
+ 
+     public static int glGetProgrami(int p_84382_, int p_84383_) {
+@@ -614,11 +_,16 @@
+ 
+     public static void _viewport(int p_84431_, int p_84432_, int p_84433_, int p_84434_) {
+         RenderSystem.assertOnRenderThreadOrInit();
+-        GlStateManager.Viewport.INSTANCE.x = p_84431_;
+-        GlStateManager.Viewport.INSTANCE.y = p_84432_;
+-        GlStateManager.Viewport.INSTANCE.width = p_84433_;
+-        GlStateManager.Viewport.INSTANCE.height = p_84434_;
+-        GL11.glViewport(p_84431_, p_84432_, p_84433_, p_84434_);
++        if (GlStateManager.Viewport.INSTANCE.x != p_84431_
++            || GlStateManager.Viewport.INSTANCE.y != p_84432_
++            || GlStateManager.Viewport.INSTANCE.width != p_84433_
++            || GlStateManager.Viewport.INSTANCE.height != p_84434_) {
++            GlStateManager.Viewport.INSTANCE.x = p_84431_;
++            GlStateManager.Viewport.INSTANCE.y = p_84432_;
++            GlStateManager.Viewport.INSTANCE.width = p_84433_;
++            GlStateManager.Viewport.INSTANCE.height = p_84434_;
++            GL11.glViewport(p_84431_, p_84432_, p_84433_, p_84434_);
++        }
+     }
+ 
+     public static void _colorMask(boolean p_84301_, boolean p_84302_, boolean p_84303_, boolean p_84304_) {
+@@ -634,7 +_,7 @@
+ 
+     public static void _stencilFunc(int p_84427_, int p_84428_, int p_84429_) {
+         RenderSystem.assertOnRenderThread();
+-        if (p_84427_ != STENCIL.func.func || p_84427_ != STENCIL.func.ref || p_84427_ != STENCIL.func.mask) {
++        if (p_84427_ != STENCIL.func.func || p_84428_ != STENCIL.func.ref || p_84429_ != STENCIL.func.mask) {
+             STENCIL.func.func = p_84427_;
+             STENCIL.func.ref = p_84428_;
+             STENCIL.func.mask = p_84429_;
+@@ -944,5 +_,54 @@
+         public static int height() {
              return INSTANCE.height;
          }
-     }
++    }
 +
 +    public static void _backupGlState(net.neoforged.neoforge.client.GlStateBackup state) {
 +        state.blendEnabled = BLEND.mode.enabled;
@@ -52,5 +135,5 @@
 +        _stencilOp(state.stencilFail, state.stencilZFail, state.stencilZPass);
 +        SCISSOR.mode.setEnabled(state.scissorEnabled);
 +        _colorMask(state.colorMaskRed, state.colorMaskGreen, state.colorMaskBlue, state.colorMaskAlpha);
-+    }
+     }
  }

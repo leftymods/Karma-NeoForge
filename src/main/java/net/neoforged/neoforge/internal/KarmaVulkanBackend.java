@@ -7,10 +7,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Optional OpenGL -> Vulkan bridge powered by Mesa3D Zink on Windows.
+ * OpenGL -> Vulkan bridge powered by Mesa3D Zink on Windows.
  * All Minecraft 1.21.1 mods keep calling standard OpenGL/LWJGL APIs while Zink
- * translates them to Vulkan 1.x/1.4 transparently. Disabled by default;
- * controlled by vulkanEnabled in config/karma-experimental.properties.
+ * translates them to Vulkan 1.x/1.4 transparently. Enabled by default on Windows
+ * when Vulkan and the Zink runtime are available; controlled by vulkanEnabled in
+ * config/karma-experimental.properties.
  */
 public final class KarmaVulkanBackend {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaVulkanBackend.class);
@@ -49,6 +50,7 @@ public final class KarmaVulkanBackend {
     public static synchronized boolean configureBeforeGl(Path gameDir) {
         if (configured) return zinkActive;
         configured = true;
+        KarmaBetaConfig.loadClientIfNeeded(gameDir);
         if (!KarmaBetaConfig.isVulkanEnabled()) {
             activeRenderer = "OpenGL";
             return false;
@@ -61,29 +63,35 @@ public final class KarmaVulkanBackend {
             LOGGER.warn("KarmaVulkanBackend: vulkan-1.dll not found, falling back to OpenGL");
             return false;
         }
-        if (!isZinkRuntimeInstalled(gameDir)) {
-            LOGGER.warn("KarmaVulkanBackend: Zink runtime not found in {}, falling back to OpenGL", zinkDir(gameDir));
-            return false;
-        }
-        Path opengl32 = zinkDir(gameDir).resolve("opengl32.dll").toAbsolutePath().normalize();
-        // Tell LWJGL to bind Mesa3D's opengl32.dll instead of System32's native OpenGL driver.
-        System.setProperty("org.lwjgl.opengl.libname", opengl32.toString());
-        System.setProperty("karma.vulkan.zink", "true");
         // Ensure process-level env vars are set if Rust helper is available (verified in Mesa 26.3.3 libgallium_wgl.dll).
         KarmaRustRuntime.setEnvIfLoaded("GALLIUM_DRIVER", "zink");
         KarmaRustRuntime.setEnvIfLoaded("ZINK_DESCRIPTORS", "lazy");
         KarmaRustRuntime.setEnvIfLoaded("ZINK_INLINE_UNIFORMS", "1");
         KarmaRustRuntime.setEnvIfLoaded("ZINK_HANG_ABORT", "0");
+        boolean preloaded = Boolean.getBoolean("karma.vulkan.zink.preloaded");
+        if (!preloaded && !isZinkRuntimeInstalled(gameDir)) {
+            LOGGER.warn("KarmaVulkanBackend: Zink runtime not found in {}, falling back to OpenGL", zinkDir(gameDir));
+            return false;
+        }
+        Path opengl32 = zinkDir(gameDir).resolve("opengl32.dll").toAbsolutePath().normalize();
+        String customLib = System.getProperty("org.lwjgl.opengl.libname");
+        if (customLib != null && !customLib.isBlank()) {
+            opengl32 = Path.of(customLib).toAbsolutePath().normalize();
+        }
+        // Tell LWJGL to bind Mesa3D's opengl32.dll instead of System32's native OpenGL driver.
+        System.setProperty("org.lwjgl.opengl.libname", opengl32.toString());
+        System.setProperty("karma.vulkan.zink", "true");
         try {
             Path lock = zinkDir(gameDir).resolve("launch.lock");
             if (Files.isRegularFile(lock)) {
                 LOGGER.warn("KarmaVulkanBackend: previous Zink launch did not finish cleanly (launch.lock present).");
             }
+            Files.createDirectories(lock.getParent());
             Files.writeString(lock, Long.toString(System.currentTimeMillis()));
         } catch (Exception ignored) {}
         zinkActive = true;
         activeRenderer = "Vulkan/Zink";
-        LOGGER.info("KarmaVulkanBackend: configured OpenGL->Vulkan (Zink) via {}", opengl32);
+        LOGGER.info("KarmaVulkanBackend: configured OpenGL->Vulkan (Zink) via {} (preloaded={})", opengl32, preloaded);
         return true;
     }
 
@@ -91,7 +99,7 @@ public final class KarmaVulkanBackend {
     public static void reportGlRenderer(String glRenderer) {
         if (glRenderer == null || glRenderer.isBlank()) return;
         try {
-            Files.deleteIfExists(zinkDir(Path.of(".")).resolve("launch.lock"));
+            Files.deleteIfExists(zinkDir(Path.of("").toAbsolutePath().normalize()).resolve("launch.lock"));
         } catch (Exception ignored) {}
         String lower = glRenderer.toLowerCase(Locale.ROOT);
         if (lower.contains("zink")) {

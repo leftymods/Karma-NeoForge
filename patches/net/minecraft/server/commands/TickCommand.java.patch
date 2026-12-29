@@ -1,0 +1,11 @@
+--- a/net/minecraft/server/commands/TickCommand.java
++++ b/net/minecraft/server/commands/TickCommand.java
+@@ -89,7 +_,7 @@
+         }
+ 
+         long[] along = Arrays.copyOf(p_309091_.getServer().getTickTimesNanos(), p_309091_.getServer().getTickTimesNanos().length);
+-        Arrays.sort(along);
++        net.neoforged.neoforge.internal.KarmaRustRuntime.sortLongs(along, along.length);
+         String s3 = nanosToMilisString(along[along.length / 2]);
+         String s4 = nanosToMilisString(along[(int)((double)along.length * 0.95)]);
+         String s5 = nanosToMilisString(along[(int)((double)along.length * 0.99)]);

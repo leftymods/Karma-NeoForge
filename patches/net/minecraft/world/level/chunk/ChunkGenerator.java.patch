@@ -1,6 +1,6 @@
 --- a/net/minecraft/world/level/chunk/ChunkGenerator.java
 +++ b/net/minecraft/world/level/chunk/ChunkGenerator.java
-@@ -92,9 +_,14 @@
+@@ -92,11 +_,16 @@
      public ChunkGenerator(BiomeSource p_255838_, Function<Holder<Biome>, BiomeGenerationSettings> p_256216_) {
          this.biomeSource = p_255838_;
          this.generationSettingsGetter = p_256216_;
@@ -8,11 +8,22 @@
 +        this.featuresPerStep = net.neoforged.neoforge.common.util.Lazy.of(
              () -> FeatureSorter.buildFeaturesPerStep(List.copyOf(p_255838_.possibleBiomes()), p_223216_ -> p_256216_.apply(p_223216_).features(), true)
          );
-+    }
-+
+     }
+ 
 +    @org.jetbrains.annotations.ApiStatus.Internal
 +    public void refreshFeaturesPerStep() {
 +        ((net.neoforged.neoforge.common.util.Lazy<?>) this.featuresPerStep).invalidate();
-     }
- 
++    }
++
      public void validate() {
+         this.featuresPerStep.get();
+     }
+@@ -377,7 +_,7 @@
+ 
+                         int j1 = intset.size();
+                         int[] aint = intset.toIntArray();
+-                        Arrays.sort(aint);
++                        net.neoforged.neoforge.internal.KarmaRustRuntime.sortInts(aint, j1);
+                         FeatureSorter.StepFeatureData featuresorter$stepfeaturedata = list.get(k);
+ 
+                         for (int k1 = 0; k1 < j1; k1++) {

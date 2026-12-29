@@ -1,0 +1,11 @@
+--- a/net/minecraft/client/searchtree/SuffixArray.java
++++ b/net/minecraft/client/searchtree/SuffixArray.java
+@@ -208,7 +_,7 @@
+             }
+ 
+             int[] aint = intset.toIntArray();
+-            java.util.Arrays.sort(aint);
++            net.neoforged.neoforge.internal.KarmaRustRuntime.sortInts(aint, aint.length);
+             Set<T> set = Sets.newLinkedHashSet();
+ 
+             for (int l1 : aint) {

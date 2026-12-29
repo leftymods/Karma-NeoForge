@@ -64,6 +64,9 @@ public final class KarmaBetaNoticeScreen extends Screen {
         g.drawCenteredString(this.font, "§e§l" + this.title.getString(), cx, cy - 52, 0xFFFFFF);
         g.drawCenteredString(this.font, "Эта версия — тестовый билд.", cx, cy - 30, 0xFFFFFF);
         g.drawCenteredString(this.font, "Некоторые функции могут работать нестабильно.", cx, cy - 16, 0xAAAAAA);
+        if (net.neoforged.neoforge.client.KarmaClientDefaults.wasZinkInstalledThisRun()) {
+            g.drawCenteredString(this.font, "§aVulkan (Zink) установлен — перезапустите игру для активации.", cx, cy - 4, 0xFFFFFF);
+        }
         g.drawCenteredString(this.font, "§7(Для бета-функций требуется перезагрузка)", cx, cy + 26, 0xAAAAAA);
     }
 
