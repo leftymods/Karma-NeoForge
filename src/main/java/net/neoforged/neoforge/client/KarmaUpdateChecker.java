@@ -179,10 +179,32 @@ public final class KarmaUpdateChecker {
                 List<FileOp> ops = new ArrayList<>();
                 Set<Path> deleteCaches = new LinkedHashSet<>();
                 if (patchJson == null || bases.isEmpty()) {
-                    LOGGER.info("Manual installation required: {}", instFile);
-                    APPLYING.set(false);
-                    RESULT.set(r.withStatus(Status.FAILED, "Установщик скачан в karma-updates. Запустите его вручную."));
-                    net.minecraft.client.Minecraft.getInstance().execute(() -> net.minecraft.Util.getPlatform().openFile(updates.toFile()));
+                    if (instFile == null) {
+                        throw new IllegalStateException("no installer jar for standard launcher update");
+                    }
+                    Path finalInst = instFile;
+                    Path installLog = updates.resolve("install-" + newVer + ".log");
+                    Path javaBin = Path.of(System.getProperty("java.home"), "bin",
+                            java.io.File.separatorChar == '\\' ? "javaw.exe" : "java");
+                    if (!Files.isRegularFile(javaBin)) {
+                        javaBin = Path.of(System.getProperty("java.home"), "bin", "java");
+                    }
+                    Path finalJava = javaBin;
+                    Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                        try {
+                            new ProcessBuilder(finalJava.toString(), "-jar", finalInst.toString(),
+                                    "--install-client", gameDir.toAbsolutePath().normalize().toString())
+                                    .directory(gameDir.toFile())
+                                    .redirectErrorStream(true)
+                                    .redirectOutput(installLog.toFile())
+                                    .start();
+                        } catch (Exception ex) {
+                            LOGGER.warn("Failed to launch installer on exit: {}", ex.toString());
+                        }
+                    }, "karma-client-installer"));
+                    PROGRESS.set(new Progress("ready", "Обновление готово", 1f));
+                    RESULT.set(r.withStatus(Status.READY, "Обновление загружено"));
+                    LOGGER.info("Karma update {} ready for standard/TLauncher install on exit: {}", newVer, finalInst);
                     return;
                 }
 
