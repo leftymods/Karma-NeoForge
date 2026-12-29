@@ -174,8 +174,9 @@ neoDev {
             // Keep headroom for Windows, drivers and other apps; use up to 9G only on large-memory PCs.
             def karmaPhysicalBytes = ((com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.operatingSystemMXBean).totalMemorySize
             def karmaHeapGb = Math.max(4, Math.min(9, (int) Math.floor(karmaPhysicalBytes / 1073741824d * 0.60d)))
-            jvmArguments.addAll("-Xms3G", "-Xmx${karmaHeapGb}G", "-Xlog:gc:file=karma-gc.log:uptime,level,tags:filecount=2,filesize=2M", "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled",
-                    "-XX:+UseStringDeduplication", "-XX:MaxGCPauseMillis=35")
+            jvmArguments.addAll("-Xms4G", "-Xmx${karmaHeapGb}G", "-Xlog:gc:file=karma-gc.log:uptime,level,tags:filecount=2,filesize=2M",
+                    "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled", "-XX:+UseStringDeduplication",
+                    "-XX:+DisableExplicitGC", "-XX:MaxGCPauseMillis=35")
             programArguments.addAll("--username", "leftymods")
             systemProperty("max.bg.threads", "8")
             systemProperty("karma.chunkDecodeThreads", "3")
