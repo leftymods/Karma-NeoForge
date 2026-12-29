@@ -16,7 +16,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class KarmaMemoryOptimizer {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaMemoryOptimizer.class);
-    private static final int MAX_CACHE_ENTRIES = 250_000;
+    private static final int MAX_CACHE_ENTRIES = 600_000;
     private static final ConcurrentHashMap<VertexKey, int[]> VERTEX_CACHE = new ConcurrentHashMap<>(16_384);
     private static final ConcurrentHashMap<List<AABB>, VoxelShape> SHAPE_CACHE = new ConcurrentHashMap<>(4_096);
     private static final AtomicLong DEDUP_HITS = new AtomicLong();
