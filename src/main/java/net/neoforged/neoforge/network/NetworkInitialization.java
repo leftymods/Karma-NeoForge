@@ -110,6 +110,14 @@ public class NetworkInitialization {
                 .playToClient(
                         SyncAttachmentsPayload.TYPE,
                         SyncAttachmentsPayload.STREAM_CODEC,
-                        ClientPayloadHandler::handle);
+                        ClientPayloadHandler::handle)
+                .playToClient(
+                        net.neoforged.neoforge.network.payload.KarmaModSyncPayload.TYPE,
+                        net.neoforged.neoforge.network.payload.KarmaModSyncPayload.STREAM_CODEC,
+                        ClientPayloadHandler::handle)
+                .playToServer(
+                        net.neoforged.neoforge.network.payload.KarmaModActionPayload.TYPE,
+                        net.neoforged.neoforge.network.payload.KarmaModActionPayload.STREAM_CODEC,
+                        net.neoforged.neoforge.internal.KarmaModManager::handleAction);
     }
 }

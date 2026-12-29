@@ -590,6 +590,16 @@ public class NeoForgeMod {
         NeoForge.EVENT_BUS.addListener(CapabilityHooks::cleanCapabilityListenerReferencesOnTick);
 
         NeoForge.EVENT_BUS.addListener(DataMapHooks::onDataMapsUpdated);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStartingEvent event) ->
+                net.neoforged.neoforge.internal.KarmaBetaConfig.loadServer(event.getServer().getServerDirectory()));
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.RegisterCommandsEvent event) ->
+                net.neoforged.neoforge.internal.KarmaModManager.registerCommands(event.getDispatcher()));
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedInEvent event) -> {
+            if (net.neoforged.neoforge.internal.KarmaBetaConfig.isBetaEnabled()
+                    && event.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                net.neoforged.neoforge.internal.KarmaModManager.sendSync(sp, false, "");
+            }
+        });
 
         modEventBus.register(NeoForgeDataMaps.class);
 

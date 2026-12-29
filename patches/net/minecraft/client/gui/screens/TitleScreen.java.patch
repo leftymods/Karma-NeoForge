@@ -5,6 +5,7 @@
      private long fadeInStart;
      private final LogoRenderer logoRenderer;
 +    private static String promptedKarmaVersion;
++    private static boolean promptedKarmaBetaNotice;
 +    private net.neoforged.neoforge.client.KarmaUpdateChecker.Result karmaUpdateShown;
  
      public TitleScreen() {
@@ -18,6 +19,12 @@
 +            && !java.util.Objects.equals(promptedKarmaVersion, u.latest()) && this.minecraft.screen == this && this.minecraft.getOverlay() == null) {
 +            promptedKarmaVersion = u.latest();
 +            this.minecraft.setScreen(new net.neoforged.neoforge.client.gui.KarmaUpdateScreen(this, u));
++            return;
++        }
++        if (!promptedKarmaBetaNotice && !net.neoforged.neoforge.internal.KarmaBetaConfig.isNoticeHidden()
++            && this.minecraft.screen == this && this.minecraft.getOverlay() == null) {
++            promptedKarmaBetaNotice = true;
++            this.minecraft.setScreen(new net.neoforged.neoforge.client.gui.KarmaBetaNoticeScreen(this));
 +            return;
 +        }
 +        if (!u.equals(this.karmaUpdateShown)) {

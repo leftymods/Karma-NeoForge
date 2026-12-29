@@ -59,6 +59,8 @@ public final class KarmaUpdateChecker {
     private KarmaUpdateChecker() {}
 
     public static void watchStartup(Path root) {
+        net.neoforged.neoforge.internal.KarmaBetaConfig.loadClient(root);
+        net.neoforged.neoforge.internal.KarmaRustRuntime.initialize(root);
         Path patch = findPatchJson(root);
         KarmaClientDefaults.applyOnce(root, patch, normalize(currentVersion()));
         if (patch == null) return;

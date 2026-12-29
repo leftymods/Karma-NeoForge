@@ -171,22 +171,58 @@ neoDev {
             if (project.hasProperty("karmaNoMods")) {
                 gameDirectory = layout.projectDir.dir("run/fox-test")
             }
+            if (project.hasProperty("karmaClientDir")) {
+                gameDirectory = layout.projectDir.dir(project.property("karmaClientDir").toString())
+            }
             // Keep headroom for Windows, drivers and other apps; use up to 9G only on large-memory PCs.
             def karmaPhysicalBytes = ((com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.operatingSystemMXBean).totalMemorySize
             def karmaHeapGb = Math.max(4, Math.min(9, (int) Math.floor(karmaPhysicalBytes / 1073741824d * 0.60d)))
-            jvmArguments.addAll("-Xms4G", "-Xmx${karmaHeapGb}G", "-Xlog:gc:file=karma-gc.log:uptime,level,tags:filecount=2,filesize=2M",
-                    "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled", "-XX:+UseStringDeduplication",
-                    "-XX:+DisableExplicitGC", "-XX:MaxGCPauseMillis=35")
-            programArguments.addAll("--username", "leftymods")
+            if (project.hasProperty("karmaHeapMb")) {
+                def hm = Integer.parseInt(project.property("karmaHeapMb").toString())
+                jvmArguments.addAll("-Xms512M", "-Xmx${hm}M", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=50")
+            } else {
+                jvmArguments.addAll("-Xms4G", "-Xmx${karmaHeapGb}G", "-Xlog:gc:file=karma-gc.log:uptime,level,tags:filecount=2,filesize=2M",
+                        "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled", "-XX:+UseStringDeduplication",
+                        "-XX:+DisableExplicitGC", "-XX:MaxGCPauseMillis=35")
+            }
+            if (project.hasProperty("karmaUsername")) {
+                programArguments.addAll("--username", project.property("karmaUsername").toString())
+            } else {
+                programArguments.addAll("--username", "leftymods")
+            }
             systemProperty("max.bg.threads", "8")
             systemProperty("karma.chunkDecodeThreads", "3")
+            def karmaExpFile = gameDirectory.file("config/karma-experimental.properties").get().asFile
+            def karmaZinkDll = gameDirectory.file("karma-vulkan/opengl32.dll").get().asFile
+            if (karmaExpFile.isFile() && karmaZinkDll.isFile()) {
+                def kp = new Properties()
+                karmaExpFile.withInputStream { kp.load(it) }
+                if (Boolean.parseBoolean(kp.getProperty("vulkanEnabled", "false"))) {
+                    def oldPath = System.getenv("PATH") ?: ""
+                    environment("PATH", karmaZinkDll.parentFile.absolutePath + File.pathSeparator + oldPath)
+                    environment("GALLIUM_DRIVER", "zink")
+                    environment("ZINK_DESCRIPTORS", "lazy")
+                    environment("ZINK_INLINE_UNIFORMS", "1")
+                    environment("ZINK_HANG_ABORT", "0")
+                    systemProperty("org.lwjgl.opengl.libname", karmaZinkDll.absolutePath)
+                    systemProperty("karma.vulkan.zink", "true")
+                }
+            }
     }
 
     server {
             server()
+            if (project.hasProperty("karmaServerDir")) {
+                gameDirectory = layout.projectDir.dir(project.property("karmaServerDir").toString())
+            }
             // Match the tuned production-server JVM flags so modded worlds don't GC-stall in dev runs.
-            jvmArguments.addAll("-Xmx6G", "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled",
-                    "-XX:+UseStringDeduplication", "-XX:MaxGCPauseMillis=50")
+            if (project.hasProperty("karmaHeapMb")) {
+                def hm = Integer.parseInt(project.property("karmaHeapMb").toString())
+                jvmArguments.addAll("-Xms512M", "-Xmx${hm}M", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=50")
+            } else {
+                jvmArguments.addAll("-Xmx6G", "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled",
+                        "-XX:+UseStringDeduplication", "-XX:MaxGCPauseMillis=50")
+            }
             systemProperty("karma.chunkDecodeThreads", "3")
     }
 

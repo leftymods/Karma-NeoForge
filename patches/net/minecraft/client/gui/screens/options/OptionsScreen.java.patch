@@ -1,0 +1,10 @@
+--- a/net/minecraft/client/gui/screens/options/OptionsScreen.java
++++ b/net/minecraft/client/gui/screens/options/OptionsScreen.java
+@@ -96,6 +_,7 @@
+         }
+ 
+         gridlayout$rowhelper.addChild(this.openScreenButton(CREDITS_AND_ATTRIBUTION, () -> new CreditsAndAttributionScreen(this)));
++        gridlayout$rowhelper.addChild(this.openScreenButton(Component.literal("Karma эксперим."), () -> new net.neoforged.neoforge.client.gui.KarmaExperimentalSettingsScreen(this)));
+         this.layout.addToContents(gridlayout);
+         this.layout.addToFooter(Button.builder(CommonComponents.GUI_DONE, p_345431_ -> this.onClose()).width(200).build());
+         this.layout.visitWidgets(p_344729_ -> {

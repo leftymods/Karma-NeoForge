@@ -41,6 +41,7 @@ import net.neoforged.neoforge.network.payload.ConfigFilePayload;
 import net.neoforged.neoforge.network.payload.FrozenRegistryPayload;
 import net.neoforged.neoforge.network.payload.FrozenRegistrySyncCompletedPayload;
 import net.neoforged.neoforge.network.payload.FrozenRegistrySyncStartPayload;
+import net.neoforged.neoforge.network.payload.KarmaModSyncPayload;
 import net.neoforged.neoforge.network.payload.SyncAttachmentsPayload;
 import net.neoforged.neoforge.registries.RegistryManager;
 import net.neoforged.neoforge.registries.RegistrySnapshot;
@@ -194,5 +195,9 @@ public final class ClientPayloadHandler {
                 AttachmentSync.receiveSyncedDataAttachments(context.player().level(), context.player().registryAccess(), payload.types(), payload.syncPayload());
             }
         }
+    }
+
+    public static void handle(KarmaModSyncPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> net.neoforged.neoforge.client.gui.KarmaModAdminScreen.handleSyncPayload(payload));
     }
 }
