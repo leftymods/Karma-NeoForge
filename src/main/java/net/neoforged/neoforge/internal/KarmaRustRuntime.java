@@ -55,7 +55,8 @@ public final class KarmaRustRuntime {
             System.load(dll.toAbsolutePath().toString());
             extractedDll = dll;
             loaded = true;
-            LOGGER.info("Loaded KarmaRustRuntime native library: {}", dll);
+            LOGGER.info("Loaded KarmaRustRuntime native library: {} (v0x{})", dll, Integer.toHexString(nativeVersion()));
+            runSelfCheck();
         } catch (UnsatisfiedLinkError | IOException e) {
             LOGGER.warn("Could not load karma_rt_rust.dll (falling back to pure Java): {}", e.toString());
         }
@@ -88,10 +89,16 @@ public final class KarmaRustRuntime {
         return extractedDll;
     }
 
-    /** Fast FNV-1a 64-bit hash — executes inside Rust via zero-copy JNI when loaded. */
+    private static final int RUST_SORT_THRESHOLD = 2048;
+    private static final int RUST_HASH_THRESHOLD = 256;
+    private static final int RUST_NIBBLE_THRESHOLD = 256;
+    private static final int RUST_FRUSTUM_THRESHOLD = 64;
+    private static final int RUST_DIST_THRESHOLD = 64;
+
+    /** Fast FNV-1a 64-bit hash — executes inside Rust via zero-copy JNI when loaded for large inputs. */
     public static long hash64(byte[] data) {
         if (data == null) return 0xcbf29ce484222325L;
-        if (loaded) {
+        if (loaded && data.length >= RUST_HASH_THRESHOLD) {
             return nativeHash64(data);
         }
         long hash = 0xcbf29ce484222325L;
@@ -102,10 +109,10 @@ public final class KarmaRustRuntime {
         return hash;
     }
 
-    /** Packs 4-bit chunk light values — executes inside Rust via zero-copy JNI when loaded. */
+    /** Packs 4-bit chunk light values — executes inside Rust via zero-copy JNI when loaded for bulk layers. */
     public static int packNibbles(byte[] src, byte[] dst, int count) {
         if (src == null || dst == null || count <= 0) return 0;
-        if (loaded) {
+        if (loaded && count >= RUST_NIBBLE_THRESHOLD) {
             return nativePackNibbles(src, dst, count);
         }
         int pairs = count / 2;
@@ -116,12 +123,12 @@ public final class KarmaRustRuntime {
     }
 
     /**
-     * Batch AABB frustum culling — executes inside Rust via zero-copy JNI when loaded.
+     * Batch AABB frustum culling — executes inside Rust via zero-copy JNI when loaded for batches >= 64.
      * boxes: 6 floats per box (minX,minY,minZ,maxX,maxY,maxZ); planes: 24 floats (6x nx,ny,nz,d).
      */
     public static int frustumCullBatch(float[] boxes, float[] planes, byte[] out, int count) {
         if (boxes == null || planes == null || out == null || count <= 0) return 0;
-        if (loaded) {
+        if (loaded && count >= RUST_FRUSTUM_THRESHOLD) {
             return nativeFrustumCullBatch(boxes, planes, out, count);
         }
         int visible = 0;
@@ -147,10 +154,10 @@ public final class KarmaRustRuntime {
         return visible;
     }
 
-    /** Unpacks 4-bit chunk light values — executes inside Rust via zero-copy JNI when loaded. */
+    /** Unpacks 4-bit chunk light values — executes inside Rust via zero-copy JNI when loaded for bulk layers. */
     public static int unpackNibbles(byte[] src, byte[] dst, int pairs) {
         if (src == null || dst == null || pairs <= 0) return 0;
-        if (loaded) {
+        if (loaded && pairs * 2 >= RUST_NIBBLE_THRESHOLD) {
             return nativeUnpackNibbles(src, dst, pairs);
         }
         int n = Math.min(pairs, Math.min(src.length, dst.length / 2));
@@ -161,9 +168,6 @@ public final class KarmaRustRuntime {
         }
         return n * 2;
     }
-
-    /** Minimum element count before crossing JNI for pdqsort (avoids JNI/GCLocker overhead on small/medium arrays). */
-    private static final int RUST_SORT_THRESHOLD = 2048;
 
     /** In-place sort for packed BlockPos/ChunkPos/key lists — executes in Rust pdqsort when loaded. */
     public static void sortLongs(long[] data, int count) {
@@ -187,10 +191,10 @@ public final class KarmaRustRuntime {
         java.util.Arrays.sort(data, 0, n);
     }
 
-    /** Batch squared distance calculation — executes in Rust zero-copy JNI when loaded. */
+    /** Batch squared distance calculation — executes in Rust zero-copy JNI when loaded for batches >= 64. */
     public static int batchDistanceSq(double[] coords, double[] out, int count, double ox, double oy, double oz) {
         if (coords == null || out == null || count <= 0) return 0;
-        if (loaded) {
+        if (loaded && count >= RUST_DIST_THRESHOLD) {
             return nativeBatchDistanceSq(coords, out, count, ox, oy, oz);
         }
         int n = Math.min(count, Math.min(coords.length / 3, out.length));
@@ -211,6 +215,39 @@ public final class KarmaRustRuntime {
             return nativeSetEnv(key, value);
         } catch (UnsatisfiedLinkError e) {
             return false;
+        }
+    }
+
+    private static void runSelfCheck() {
+        try {
+            byte[] src = new byte[512];
+            byte[] packed = new byte[256];
+            byte[] unpacked = new byte[512];
+            for (int i = 0; i < src.length; i++) src[i] = (byte) (i & 15);
+            int p = nativePackNibbles(src, packed, src.length);
+            int u = nativeUnpackNibbles(packed, unpacked, p);
+            long h = nativeHash64(src);
+            int[] ia = {5, 1, 4, 2, 3};
+            nativeSortInts(ia, ia.length);
+            long[] la = {9L, 2L, 7L};
+            nativeSortLongs(la, la.length);
+            double[] coords = {1, 2, 3, 4, 5, 6};
+            double[] dists = new double[2];
+            nativeBatchDistanceSq(coords, dists, 2, 0, 0, 0);
+            float[] boxes = {-1, -1, -1, 1, 1, 1};
+            float[] planes = {1,0,0,10, -1,0,0,10, 0,1,0,10, 0,-1,0,10, 0,0,1,10, 0,0,-1,10};
+            byte[] vis = new byte[1];
+            int v = nativeFrustumCullBatch(boxes, planes, vis, 1);
+            boolean ok = (p == 256 && u == 512 && unpacked[511] == 15 && ia[0] == 1 && la[0] == 2L && dists[0] == 14.0 && v == 1 && h != 0L);
+            if (!ok) {
+                LOGGER.warn("KarmaRustRuntime self-check mismatch; disabling native path");
+                loaded = false;
+            } else {
+                LOGGER.info("KarmaRustRuntime self-check OK (hash/nibbles/sort/dist/frustum verified)");
+            }
+        } catch (UnsatisfiedLinkError e) {
+            LOGGER.warn("KarmaRustRuntime self-check link error; disabling native path: {}", e.toString());
+            loaded = false;
         }
     }
 

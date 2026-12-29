@@ -9,3 +9,32 @@
          return this.cubeInFrustum(p_113030_.minX, p_113030_.minY, p_113030_.minZ, p_113030_.maxX, p_113030_.maxY, p_113030_.maxZ);
      }
  
+@@ -81,5 +_,28 @@
+         float f4 = (float)(p_113011_ - this.camY);
+         float f5 = (float)(p_113012_ - this.camZ);
+         return this.intersection.testAab(f, f1, f2, f3, f4, f5);
++    }
++
++    /** Extracts the 6 Gribb-Hartmann frustum planes (nx, ny, nz, d) into {@code out24}. */
++    public void extractPlanes(float[] out24) {
++        Matrix4f m = this.matrix;
++        float m00 = m.m00(), m01 = m.m01(), m02 = m.m02(), m03 = m.m03();
++        float m10 = m.m10(), m11 = m.m11(), m12 = m.m12(), m13 = m.m13();
++        float m20 = m.m20(), m21 = m.m21(), m22 = m.m22(), m23 = m.m23();
++        float m30 = m.m30(), m31 = m.m31(), m32 = m.m32(), m33 = m.m33();
++        // Left, Right, Bottom, Top, Near, Far
++        out24[0] = m03 + m00; out24[1] = m13 + m10; out24[2] = m23 + m20; out24[3] = m33 + m30;
++        out24[4] = m03 - m00; out24[5] = m13 - m10; out24[6] = m23 - m20; out24[7] = m33 - m30;
++        out24[8] = m03 + m01; out24[9] = m13 + m11; out24[10] = m23 + m21; out24[11] = m33 + m31;
++        out24[12] = m03 - m01; out24[13] = m13 - m11; out24[14] = m23 - m21; out24[15] = m33 - m31;
++        out24[16] = m03 + m02; out24[17] = m13 + m12; out24[18] = m23 + m22; out24[19] = m33 + m32;
++        out24[20] = m03 - m02; out24[21] = m13 - m12; out24[22] = m23 - m22; out24[23] = m33 - m32;
++    }
++
++    /** Batch-culls camera-relative AABBs (6 floats each) using Rust zero-copy JNI when active. */
++    public int cullBatch(float[] boxes, byte[] out, int count) {
++        float[] planes = new float[24];
++        this.extractPlanes(planes);
++        return net.neoforged.neoforge.internal.KarmaRustRuntime.frustumCullBatch(boxes, planes, out, count);
+     }
+ }
