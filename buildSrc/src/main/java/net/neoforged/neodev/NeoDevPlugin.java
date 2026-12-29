@@ -396,6 +396,13 @@ public class NeoDevPlugin implements Plugin<Project> {
                 spec.into(String.format("/maven/net/neoforged/neoforge/%s/", neoForgeVersion.get()));
                 spec.rename(name -> String.format("neoforge-%s-universal.jar", neoForgeVersion.get()));
             });
+            // Bundle Karma's custom earlydisplay with rotating FoxModel animations.
+            var karmaEarlyDisplay = project.file("karma-maven/net/neoforged/fancymodloader/earlydisplay/4.0.45-karma/earlydisplay-4.0.45-karma.jar");
+            if (karmaEarlyDisplay.exists()) {
+                task.from(karmaEarlyDisplay, spec -> {
+                    spec.into("/maven/net/neoforged/fancymodloader/earlydisplay/4.0.45-karma/");
+                });
+            }
         });
 
         var userdevJar = tasks.register("userdevJar", Jar.class, task -> {

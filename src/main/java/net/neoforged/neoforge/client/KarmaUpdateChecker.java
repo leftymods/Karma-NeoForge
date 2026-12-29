@@ -59,6 +59,7 @@ public final class KarmaUpdateChecker {
     private KarmaUpdateChecker() {}
 
     public static void watchStartup(Path root) {
+        KarmaClientDefaults.applyOnce(root);
         Path patch = findPatchJson(root);
         if (patch == null) return;
         Path instance = patch.toAbsolutePath().getParent().getParent();

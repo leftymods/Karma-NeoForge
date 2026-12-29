@@ -224,6 +224,24 @@ public final class KarmaInstaller {
             copy(jar.getInputStream(jar.getJarEntry(entry)), universal);
             files.add(local(installer, version, "installer"));
             files.add(local(universal, version, "universal"));
+            String edRel = "net/neoforged/fancymodloader/earlydisplay/4.0.45-karma/earlydisplay-4.0.45-karma.jar";
+            if (jar.getJarEntry("maven/" + edRel) != null) {
+                Path edTarget = instance.resolve("custom-libraries").resolve(edRel);
+                Files.createDirectories(edTarget.getParent());
+                copy(jar.getInputStream(jar.getJarEntry("maven/" + edRel)), edTarget);
+                JsonObject edLib = local(edTarget, "4.0.45-karma", "earlydisplay");
+                edLib.addProperty("name", "net.neoforged.fancymodloader:earlydisplay:4.0.45-karma");
+                edLib.getAsJsonObject("downloads").getAsJsonObject("artifact").addProperty("path", edRel);
+                // Replace the placeholder earlydisplay entry in mavenFiles with the local file:// URI
+                JsonArray replaced = new JsonArray();
+                for (JsonElement fe : files) {
+                    if (!"net.neoforged.fancymodloader:earlydisplay:4.0.45-karma".equals(value(fe.getAsJsonObject(), "name"))) {
+                        replaced.add(fe);
+                    }
+                }
+                replaced.add(edLib);
+                files = replaced;
+            }
         }
         patch.add("mavenFiles", files);
         Files.createDirectories(patchFile.getParent());

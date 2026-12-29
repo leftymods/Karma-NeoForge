@@ -102,6 +102,16 @@ class LibraryCollector {
         var sha1 = sha1Hash(file.toPath());
         var fileSize = Files.size(file.toPath());
 
+        // Local Karma-bundled earlydisplay artifact (no public Maven URL)
+        if ("net.neoforged.fancymodloader:earlydisplay:4.0.45-karma".equals(name)) {
+            LOGGER.info("  Bundled local artifact {}", name);
+            libraries.add(CompletableFuture.completedFuture(new Library(
+                    name,
+                    new LibraryDownload(new LibraryArtifact(sha1, fileSize, "", path))
+            )));
+            return;
+        }
+
         // Try each configured repository in-order to find the file
         CompletableFuture<Library> libraryFuture = null;
         for (var repositoryUrl : repositoryUrls) {
