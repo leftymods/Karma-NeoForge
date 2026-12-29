@@ -391,14 +391,11 @@ public class NeoDevPlugin implements Plugin<Project> {
                 });
             });
 
-            // This is true by default (see gradle.properties), and needs to be disabled explicitly when building (see release.yml).
-            String installerDebugProperty = "neogradle.runtime.platform.installer.debug";
-            if (project.getProviders().gradleProperty(installerDebugProperty).map(Boolean::parseBoolean).getOrElse(false)) {
-                task.from(universalJar.flatMap(AbstractArchiveTask::getArchiveFile), spec -> {
-                    spec.into(String.format("/maven/net/neoforged/neoforge/%s/", neoForgeVersion.get()));
-                    spec.rename(name -> String.format("neoforge-%s-universal.jar", neoForgeVersion.get()));
-                });
-            }
+            // Prism installs the bundled universal artifact without a public Maven release.
+            task.from(universalJar.flatMap(AbstractArchiveTask::getArchiveFile), spec -> {
+                spec.into(String.format("/maven/net/neoforged/neoforge/%s/", neoForgeVersion.get()));
+                spec.rename(name -> String.format("neoforge-%s-universal.jar", neoForgeVersion.get()));
+            });
         });
 
         var userdevJar = tasks.register("userdevJar", Jar.class, task -> {

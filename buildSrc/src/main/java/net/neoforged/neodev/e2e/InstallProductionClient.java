@@ -1,6 +1,5 @@
 package net.neoforged.neodev.e2e;
 
-import org.gradle.api.GradleException;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.tasks.InputFiles;
@@ -43,13 +42,6 @@ public abstract class InstallProductionClient extends JavaExec {
     public void exec() {
         var installDir = getInstallationDir().getAsFile().get().toPath().toAbsolutePath();
 
-        // Installer looks for this file
-        var profilesJsonPath = installDir.resolve("launcher_profiles.json");
-        try {
-            Files.writeString(profilesJsonPath, "{}");
-        } catch (IOException e) {
-            throw new GradleException("Failed to write fake launcher profiles file.", e);
-        }
 
         setWorkingDir(installDir.toFile());
         args("--install-client", installDir.toString());

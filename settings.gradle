@@ -20,6 +20,12 @@ dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
     rulesMode = RulesMode.FAIL_ON_PROJECT_RULES
     repositories {
+        maven {
+            url = uri('projects/neoforge/karma-maven')
+            content {
+                includeVersion('net.neoforged.fancymodloader', 'earlydisplay', '4.0.45-karma')
+            }
+        }
         mavenCentral()
     }
 }

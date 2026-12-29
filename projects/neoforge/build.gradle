@@ -12,6 +12,24 @@ plugins {
 
 apply plugin : net.neoforged.neodev.NeoDevPlugin
 
+// Keep installer classes separate from the Minecraft runtime and compatible with Java 8.
+def karmaInstallerClasses = tasks.register('compileKarmaInstaller', JavaCompile) {
+    source fileTree('installer/java') { include '**/*.java' }
+    classpath = configurations.toolLegacyinstallerClasspath
+    destinationDirectory = layout.buildDirectory.dir('karma-installer/classes')
+    options.release = 8
+    options.compilerArgs.add("-Xlint:-options")
+    options.encoding = 'UTF-8'
+}
+
+tasks.withType(Zip).matching { it.name == 'installerJar' }.configureEach {
+    from(karmaInstallerClasses)
+    filesMatching('META-INF/MANIFEST.MF') {
+        filter { line -> line.replace('Main-Class: net.minecraftforge.installer.SimpleInstaller', 'Main-Class: karma.installer.KarmaInstaller') }
+    }
+}
+
+
 // Because of the source set reference.
 evaluationDependsOn(":neoforge-coremods")
 
@@ -60,6 +78,12 @@ minecraft {
         "neoforge-coremods" {
             sourceSet project(":neoforge-coremods").sourceSets.main
         }
+    }
+}
+
+configurations.all {
+    resolutionStrategy {
+        force 'net.neoforged.fancymodloader:earlydisplay:4.0.45-karma'
     }
 }
 
@@ -144,8 +168,13 @@ neoDev {
         }
     client {
             client()
-            // Let G1 size the young generation to meet its pause target during chunk streaming.
-            jvmArguments.addAll("-Xmx7G", "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled",
+            if (project.hasProperty("karmaNoMods")) {
+                gameDirectory = layout.projectDir.dir("run/fox-test")
+            }
+            // Keep headroom for Windows, drivers and other apps; use up to 9G only on large-memory PCs.
+            def karmaPhysicalBytes = ((com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.operatingSystemMXBean).totalMemorySize
+            def karmaHeapGb = Math.max(4, Math.min(9, (int) Math.floor(karmaPhysicalBytes / 1073741824d * 0.60d)))
+            jvmArguments.addAll("-Xms3G", "-Xmx${karmaHeapGb}G", "-Xlog:gc:file=karma-gc.log:uptime,level,tags:filecount=2,filesize=2M", "-XX:+UseG1GC", "-XX:+ParallelRefProcEnabled",
                     "-XX:+UseStringDeduplication", "-XX:MaxGCPauseMillis=35")
             programArguments.addAll("--username", "leftymods")
             systemProperty("max.bg.threads", "8")
@@ -422,3 +451,4 @@ tasks.named('runClient').configure {
         }
     }
 }
+
