@@ -76,7 +76,8 @@ public class KarmaUpdateScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-        super.renderBackground(graphics, mouseX, mouseY, partialTick);
+        // super.render already draws the screen background in 1.21.1; calling renderBackground twice
+        // doubled the translucent overlay alpha and worsened DWM transparency under Zink.
         super.render(graphics, mouseX, mouseY, partialTick);
         var result = KarmaUpdateChecker.result();
         var progress = KarmaUpdateChecker.progress();

@@ -10,11 +10,13 @@
  
      public Window(WindowEventHandler p_85372_, ScreenManager p_85373_, DisplayData p_85374_, @Nullable String p_85375_, String p_85376_) {
          this.screenManager = p_85373_;
-@@ -80,13 +_,15 @@
+@@ -80,13 +_,17 @@
          this.windowedWidth = this.width = p_85374_.width > 0 ? p_85374_.width : 1;
          this.windowedHeight = this.height = p_85374_.height > 0 ? p_85374_.height : 1;
          GLFW.glfwDefaultWindowHints();
 +        net.neoforged.neoforge.internal.KarmaVulkanBackend.configureBeforeGl(java.nio.file.Path.of(".").toAbsolutePath().normalize());
++        GLFW.glfwWindowHint(GLFW.GLFW_TRANSPARENT_FRAMEBUFFER, GLFW.GLFW_FALSE);
++        GLFW.glfwWindowHint(GLFW.GLFW_ALPHA_BITS, 0);
          GLFW.glfwWindowHint(139265, 196609);
          GLFW.glfwWindowHint(139275, 221185);
          GLFW.glfwWindowHint(139266, 3);
@@ -80,9 +82,11 @@
      }
  
      private void onResize(long p_85428_, int p_85429_, int p_85430_) {
-@@ -285,6 +_,16 @@
+@@ -284,7 +_,19 @@
+     }
  
      public void updateDisplay() {
++        net.neoforged.neoforge.internal.KarmaVulkanBackend.ensureOpaqueBackbuffer();
          RenderSystem.flipFrame(this.window);
 +        if (this.pendingZinkResize && this.framebufferWidth > 0 && this.framebufferHeight > 0) {
 +            long now = System.nanoTime();
@@ -90,6 +94,7 @@
 +                    || (this.lastAppliedResizeNanos != 0L && now - this.lastAppliedResizeNanos >= 160_000_000L)) {
 +                this.pendingZinkResize = false;
 +                this.lastAppliedResizeNanos = now;
++                org.lwjgl.opengl.GL11.glFinish();
 +                GlStateManager.invalidateViewportAndScissor();
 +                this.eventHandler.resizeDisplay();
 +            }
@@ -97,12 +102,15 @@
          if (this.fullscreen != this.actuallyFullscreen) {
              this.actuallyFullscreen = this.fullscreen;
              this.updateFullscreen(this.vsync);
-@@ -364,7 +_,9 @@
+@@ -364,7 +_,12 @@
          RenderSystem.assertOnRenderThread();
  
          try {
 +            this.pendingZinkResize = false;
              this.setMode();
++            if (net.neoforged.neoforge.internal.KarmaVulkanBackend.isZinkActive()) {
++                org.lwjgl.opengl.GL11.glFinish();
++            }
 +            GlStateManager.invalidateViewportAndScissor();
              this.eventHandler.resizeDisplay();
              this.updateVsync(p_85432_);

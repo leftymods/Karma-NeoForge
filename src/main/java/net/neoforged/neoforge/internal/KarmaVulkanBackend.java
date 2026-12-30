@@ -1,8 +1,13 @@
 package net.neoforged.neoforge.internal;
 
+import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -119,6 +124,56 @@ public final class KarmaVulkanBackend {
 
     public static boolean isZinkActive() {
         return zinkActive;
+    }
+
+    private static final ByteBuffer OPAQUE_MASK_BUF = BufferUtils.createByteBuffer(4);
+    private static final FloatBuffer OPAQUE_CLEAR_BUF = BufferUtils.createFloatBuffer(4);
+
+    /**
+     * Forces the default framebuffer's alpha channel to 1.0 before swap on Mesa Zink.
+     * On Windows 10/11 (especially Optimus Intel+NVIDIA laptops), DWM can composite the
+     * desktop wallpaper through pixels whose swapchain alpha drops below 1.0 after drawing
+     * translucent GUIs or overlays. RGB pixels are untouched via glColorMask(false,false,false,true).
+     */
+    public static void ensureOpaqueBackbuffer() {
+        if (!zinkActive) return;
+        try {
+            int prevFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            boolean prevScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+            OPAQUE_MASK_BUF.clear();
+            GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK, OPAQUE_MASK_BUF);
+            OPAQUE_CLEAR_BUF.clear();
+            GL11.glGetFloatv(GL11.GL_COLOR_CLEAR_VALUE, OPAQUE_CLEAR_BUF);
+
+            if (prevFbo != 0) {
+                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
+            }
+            if (prevScissor) {
+                GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            }
+            GL11.glColorMask(false, false, false, true);
+            GL11.glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+
+            GL11.glClearColor(
+                    OPAQUE_CLEAR_BUF.get(0),
+                    OPAQUE_CLEAR_BUF.get(1),
+                    OPAQUE_CLEAR_BUF.get(2),
+                    OPAQUE_CLEAR_BUF.get(3));
+            GL11.glColorMask(
+                    OPAQUE_MASK_BUF.get(0) != 0,
+                    OPAQUE_MASK_BUF.get(1) != 0,
+                    OPAQUE_MASK_BUF.get(2) != 0,
+                    OPAQUE_MASK_BUF.get(3) != 0);
+            if (prevScissor) {
+                GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            }
+            if (prevFbo != 0) {
+                GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevFbo);
+            }
+        } catch (Throwable t) {
+            LOGGER.debug("ensureOpaqueBackbuffer skipped: {}", t.getMessage());
+        }
     }
 
     public static String activeStatusLabel() {

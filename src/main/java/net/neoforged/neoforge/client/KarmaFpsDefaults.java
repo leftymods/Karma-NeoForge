@@ -16,17 +16,26 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Applies safe, one-time FPS defaults to a client instance guarded by {@code .karma-fps-v1}.
- * Does not overwrite user settings on subsequent launches and only raises worker thread counts
- * up to half the logical CPU count (clamped to [4, 8]).
+ * Applies safe, one-time FPS and anti-freeze defaults to a client instance guarded by {@code .karma-fps-v2}.
+ * Does not overwrite user settings on subsequent launches:
+ * - Disables {@code glDebugVerbosity} to reduce OpenGL/Zink overhead.
+ * - Caps extreme {@code renderDistance} (>16 -> 12) and {@code simulationDistance} (>10 -> 8).
+ * - Clamps Sodium and Flywheel worker threads to avoid both under-utilization and hybrid-CPU oversubscription.
+ * - Enables safe Sodium culling flags when explicitly disabled.
  */
 public final class KarmaFpsDefaults {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaFpsDefaults.class);
     private static final AtomicBoolean APPLIED = new AtomicBoolean(false);
-    private static final String MARKER = ".karma-fps-v1";
+    private static final String MARKER = ".karma-fps-v2";
+    private static final int MAX_RENDER_DISTANCE = 16;
+    private static final int SAFE_RENDER_DISTANCE = 12;
+    private static final int MAX_SIMULATION_DISTANCE = 10;
+    private static final int SAFE_SIMULATION_DISTANCE = 8;
     private static final Gson PRETTY_GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
     private static final Pattern GL_DEBUG_PATTERN = Pattern.compile("(?m)^glDebugVerbosity:[1-9][0-9]*$");
+    private static final Pattern RENDER_DISTANCE_PATTERN = Pattern.compile("(?m)^(renderDistance:)([0-9]+)$");
+    private static final Pattern SIMULATION_DISTANCE_PATTERN = Pattern.compile("(?m)^(simulationDistance:)([0-9]+)$");
     private static final Pattern FLYWHEEL_WORKERS_PATTERN = Pattern.compile("(?m)^(workerThreads\\s*=\\s*)([0-9]+)\\s*$");
 
     private KarmaFpsDefaults() {}
@@ -40,42 +49,75 @@ public final class KarmaFpsDefaults {
             return;
         }
 
-        int targetWorkers = Math.max(4, Math.min(8, Runtime.getRuntime().availableProcessors() / 2));
+        int halfCpus = Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
+        int minWorkers = Math.max(2, Math.min(4, halfCpus));
+        int maxWorkers = Math.max(4, Math.min(6, halfCpus));
         boolean changed = false;
         try {
-            changed |= disableGlDebugVerbosity(gameDir.resolve("options.txt"));
-            changed |= tuneSodiumOptions(gameDir.resolve("config/sodium-options.json"), targetWorkers);
-            changed |= tuneFlywheelWorkers(gameDir.resolve("config/flywheel-client.toml"), targetWorkers);
+            changed |= tuneOptionsTxt(gameDir.resolve("options.txt"));
+            changed |= tuneSodiumOptions(gameDir.resolve("config/sodium-options.json"), minWorkers, maxWorkers);
+            changed |= tuneFlywheelWorkers(gameDir.resolve("config/flywheel-client.toml"), minWorkers, maxWorkers);
             inspectImmediatelyFast(gameDir.resolve("config/immediatelyfast.json"));
             inspectModernFix(gameDir.resolve("config/modernfix-mixins.properties"));
 
             Files.createDirectories(gameDir);
             Files.writeString(marker, "applied\n", StandardCharsets.UTF_8);
             if (changed) {
-                LOGGER.info("Applied one-time Karma FPS defaults (targetWorkers={}) in {}", targetWorkers, gameDir);
+                LOGGER.info("Applied one-time Karma FPS v2 defaults (workers=[{}, {}]) in {}", minWorkers, maxWorkers, gameDir);
             } else {
-                LOGGER.info("Karma FPS defaults marker written (no changes needed) in {}", gameDir);
+                LOGGER.info("Karma FPS v2 defaults marker written (no changes needed) in {}", gameDir);
             }
         } catch (IOException e) {
             LOGGER.warn("Could not apply Karma FPS defaults: {}", e.getMessage());
         }
     }
 
-    private static boolean disableGlDebugVerbosity(Path optionsFile) throws IOException {
+    private static boolean tuneOptionsTxt(Path optionsFile) throws IOException {
         if (!Files.isRegularFile(optionsFile)) {
             return false;
         }
         String text = Files.readString(optionsFile, StandardCharsets.UTF_8);
         String updated = GL_DEBUG_PATTERN.matcher(text).replaceAll("glDebugVerbosity:0");
-        if (!updated.equals(text)) {
-            Files.writeString(optionsFile, updated, StandardCharsets.UTF_8);
+        boolean changed = !updated.equals(text);
+        if (changed) {
             LOGGER.info("Set glDebugVerbosity:0 in options.txt to reduce OpenGL/Zink overhead");
-            return true;
         }
-        return false;
+
+        String rdUpdated = capOptionInt(updated, RENDER_DISTANCE_PATTERN, MAX_RENDER_DISTANCE, SAFE_RENDER_DISTANCE, "renderDistance");
+        if (!rdUpdated.equals(updated)) {
+            updated = rdUpdated;
+            changed = true;
+        }
+        String sdUpdated = capOptionInt(updated, SIMULATION_DISTANCE_PATTERN, MAX_SIMULATION_DISTANCE, SAFE_SIMULATION_DISTANCE, "simulationDistance");
+        if (!sdUpdated.equals(updated)) {
+            updated = sdUpdated;
+            changed = true;
+        }
+        if (changed) {
+            Files.writeString(optionsFile, updated, StandardCharsets.UTF_8);
+        }
+        return changed;
     }
 
-    private static boolean tuneSodiumOptions(Path sodiumFile, int targetWorkers) throws IOException {
+    private static String capOptionInt(String text, Pattern pattern, int maxAllowed, int safeValue, String name) {
+        Matcher matcher = pattern.matcher(text);
+        if (!matcher.find()) {
+            return text;
+        }
+        int current;
+        try {
+            current = Integer.parseInt(matcher.group(2));
+        } catch (NumberFormatException e) {
+            return text;
+        }
+        if (current <= maxAllowed) {
+            return text;
+        }
+        LOGGER.info("Capped {} from {} to {} in options.txt to prevent GPU/server freezes", name, current, safeValue);
+        return matcher.replaceFirst(Matcher.quoteReplacement(matcher.group(1) + safeValue));
+    }
+
+    private static boolean tuneSodiumOptions(Path sodiumFile, int minWorkers, int maxWorkers) throws IOException {
         if (!Files.isRegularFile(sodiumFile)) {
             return false;
         }
@@ -94,26 +136,48 @@ public final class KarmaFpsDefaults {
         JsonObject perf = root.has("performance") && root.get("performance").isJsonObject()
                 ? root.getAsJsonObject("performance")
                 : null;
-        if (perf == null || !perf.has("chunk_builder_threads") || !perf.get("chunk_builder_threads").isJsonPrimitive()) {
+        if (perf == null) {
             return false;
         }
-        int current;
-        try {
-            current = perf.get("chunk_builder_threads").getAsInt();
-        } catch (Exception e) {
-            return false;
+        boolean changed = false;
+        if (perf.has("chunk_builder_threads") && perf.get("chunk_builder_threads").isJsonPrimitive()) {
+            try {
+                int current = perf.get("chunk_builder_threads").getAsInt();
+                // Respect explicit 0 (auto/disabled); clamp positive values into [minWorkers, maxWorkers].
+                if (current > 0) {
+                    int clamped = Math.max(minWorkers, Math.min(maxWorkers, current));
+                    if (clamped != current) {
+                        perf.addProperty("chunk_builder_threads", clamped);
+                        LOGGER.info("Clamped Sodium chunk_builder_threads from {} to {} (range [{}, {}])", current, clamped, minWorkers, maxWorkers);
+                        changed = true;
+                    }
+                }
+            } catch (Exception ignored) {}
         }
-        // Respect explicit 0 (auto/disabled) and user values already >= targetWorkers.
-        if (current <= 0 || current >= targetWorkers) {
-            return false;
+        changed |= enableBoolIfFalse(perf, "use_fog_occlusion");
+        changed |= enableBoolIfFalse(perf, "animate_only_visible_textures");
+        changed |= enableBoolIfFalse(perf, "use_entity_culling");
+        if (changed) {
+            Files.writeString(sodiumFile, PRETTY_GSON.toJson(root) + "\n", StandardCharsets.UTF_8);
         }
-        perf.addProperty("chunk_builder_threads", targetWorkers);
-        Files.writeString(sodiumFile, PRETTY_GSON.toJson(root) + "\n", StandardCharsets.UTF_8);
-        LOGGER.info("Raised Sodium chunk_builder_threads from {} to {}", current, targetWorkers);
-        return true;
+        return changed;
     }
 
-    private static boolean tuneFlywheelWorkers(Path flywheelFile, int targetWorkers) throws IOException {
+    private static boolean enableBoolIfFalse(JsonObject obj, String key) {
+        if (!obj.has(key) || !obj.get(key).isJsonPrimitive()) {
+            return false;
+        }
+        try {
+            if (!obj.get(key).getAsBoolean()) {
+                obj.addProperty(key, true);
+                LOGGER.info("Enabled Sodium performance.{} = true", key);
+                return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private static boolean tuneFlywheelWorkers(Path flywheelFile, int minWorkers, int maxWorkers) throws IOException {
         if (!Files.isRegularFile(flywheelFile)) {
             return false;
         }
@@ -128,14 +192,18 @@ public final class KarmaFpsDefaults {
         } catch (NumberFormatException e) {
             return false;
         }
-        // Respect explicit 0 (disabled) and user values already >= targetWorkers (-1 is unmatched by regex).
-        if (current <= 0 || current >= targetWorkers) {
+        // Respect explicit 0 (disabled) and -1 (unmatched by regex); clamp positive values into [minWorkers, maxWorkers].
+        if (current <= 0) {
             return false;
         }
-        String updated = matcher.replaceFirst(Matcher.quoteReplacement(matcher.group(1) + targetWorkers));
+        int clamped = Math.max(minWorkers, Math.min(maxWorkers, current));
+        if (clamped == current) {
+            return false;
+        }
+        String updated = matcher.replaceFirst(Matcher.quoteReplacement(matcher.group(1) + clamped));
         if (!updated.equals(text)) {
             Files.writeString(flywheelFile, updated, StandardCharsets.UTF_8);
-            LOGGER.info("Raised Flywheel workerThreads from {} to {}", current, targetWorkers);
+            LOGGER.info("Clamped Flywheel workerThreads from {} to {} (range [{}, {}])", current, clamped, minWorkers, maxWorkers);
             return true;
         }
         return false;

@@ -66,6 +66,10 @@ public final class KarmaBetaNoticeScreen extends Screen {
         g.drawCenteredString(this.font, "Некоторые функции могут работать нестабильно.", cx, cy - 16, 0xAAAAAA);
         if (net.neoforged.neoforge.client.KarmaClientDefaults.wasZinkInstalledThisRun()) {
             g.drawCenteredString(this.font, "§aVulkan (Zink) установлен — перезапустите игру для активации.", cx, cy - 4, 0xFFFFFF);
+        } else if (this.minecraft != null
+                && !System.getProperty("java.version", "").startsWith("21.0.14")
+                && net.neoforged.neoforge.client.KarmaClientDefaults.installedJavaExecutable(this.minecraft.gameDirectory.toPath()) != null) {
+            g.drawCenteredString(this.font, "§eKarma JDK 21 скачана: karma-jdk/jdk-21.0.14-karma/bin/javaw.exe", cx, cy - 4, 0xFFFFFF);
         }
         g.drawCenteredString(this.font, "§7(Для бета-функций требуется перезагрузка)", cx, cy + 26, 0xAAAAAA);
     }
