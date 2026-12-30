@@ -45,6 +45,7 @@ public class RegistryManager {
     private static Set<ResourceLocation> vanillaRegistryKeys = Set.of();
     private static Map<ResourceLocation, RegistrySnapshot> vanillaSnapshot = null;
     private static Map<ResourceLocation, RegistrySnapshot> frozenSnapshot = null;
+    private static volatile List<FrozenRegistryPayload> cachedSyncPackets = null;
     private static Map<ResourceKey<Registry<?>>, Map<ResourceLocation, DataMapType<?, ?>>> dataMaps = Map.of();
 
     /**
@@ -105,18 +106,22 @@ public class RegistryManager {
     }
 
     static void takeVanillaSnapshot() {
+        cachedSyncPackets = null;
         vanillaSnapshot = takeSnapshot(SnapshotType.FULL);
     }
 
     static void takeFrozenSnapshot() {
+        cachedSyncPackets = null;
         frozenSnapshot = takeSnapshot(SnapshotType.SYNC_TO_CLIENT);
     }
 
     public static void revertToVanilla() {
+        cachedSyncPackets = null;
         applySnapshot(vanillaSnapshot, true);
     }
 
     public static void revertToFrozen() {
+        cachedSyncPackets = null;
         applySnapshot(frozenSnapshot, true);
     }
 
@@ -128,6 +133,7 @@ public class RegistryManager {
      * @return the set of unhandled missing registry entries after firing remapping events for mods
      */
     public static Set<ResourceKey<?>> applySnapshot(Map<ResourceLocation, RegistrySnapshot> snapshots, boolean isLocalWorld) {
+        cachedSyncPackets = null;
         Set<ResourceKey<?>> missingEntries = new HashSet<>();
 
         snapshots.forEach((registryName, snapshot) -> {
@@ -245,9 +251,17 @@ public class RegistryManager {
         if (isLocal)
             return List.of();
 
-        return takeSnapshot(SnapshotType.SYNC_TO_CLIENT).entrySet().stream()
+        List<FrozenRegistryPayload> cached = cachedSyncPackets;
+        if (cached != null)
+            return cached;
+
+        List<FrozenRegistryPayload> packets = takeSnapshot(SnapshotType.SYNC_TO_CLIENT).entrySet().stream()
                 .map(e -> new FrozenRegistryPayload(e.getKey(), e.getValue()))
                 .toList();
+        if (frozenSnapshot != null) {
+            cachedSyncPackets = packets;
+        }
+        return packets;
     }
 
     public static List<ResourceLocation> getRegistryNamesForSyncToClient() {
