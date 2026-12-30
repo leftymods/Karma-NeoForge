@@ -33,6 +33,7 @@ public final class KarmaLogRateLimitFilter extends AbstractFilter {
     }
 
     private final ConcurrentHashMap<String, Bucket> buckets = new ConcurrentHashMap<>(256);
+    private final AtomicBoolean cleaning = new AtomicBoolean(false);
 
     private KarmaLogRateLimitFilter() {}
 
@@ -61,15 +62,16 @@ public final class KarmaLogRateLimitFilter extends AbstractFilter {
         String logger = event.getLoggerName();
         if (logger != null && logger.contains("Karma")) return Result.NEUTRAL;
 
+        // Avoid formatting every INFO log across 130+ mods: only tacz_aero_compat INFO spam is rate-limited.
+        if (level == Level.INFO && (logger == null || !logger.contains("tacz_aero_compat"))) {
+            return Result.NEUTRAL;
+        }
+
         String msg = event.getMessage() != null ? event.getMessage().getFormattedMessage() : "";
         if (msg.isEmpty()) return Result.NEUTRAL;
         if (msg.contains("OutOfMemory") || msg.contains("Crash") || msg.contains("FATAL")) {
             return Result.NEUTRAL;
         }
-
-        // Only rate-limit WARN/ERROR spam and known high-volume INFO raytrace spam.
-        boolean isHighVolumeInfo = level == Level.INFO && msg.contains("tacz_aero_compat");
-        if (level == Level.INFO && !isHighVolumeInfo) return Result.NEUTRAL;
 
         int cut = Math.min(msg.length(), 140);
         int nl = msg.indexOf('\n');
@@ -79,7 +81,13 @@ public final class KarmaLogRateLimitFilter extends AbstractFilter {
 
         long now = System.currentTimeMillis();
         if (buckets.size() > MAX_KEYS) {
-            buckets.entrySet().removeIf(e -> now - e.getValue().windowStartMs > WINDOW_MS);
+            if (cleaning.compareAndSet(false, true)) {
+                try {
+                    buckets.entrySet().removeIf(e -> now - e.getValue().windowStartMs > WINDOW_MS);
+                } finally {
+                    cleaning.set(false);
+                }
+            }
             if (buckets.size() > MAX_KEYS) {
                 return Result.NEUTRAL;
             }

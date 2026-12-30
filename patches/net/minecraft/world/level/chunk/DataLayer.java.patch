@@ -63,7 +63,7 @@
          byte[] abyte = this.getData();
          int i = getByteIndex(p_62558_);
          int j = getNibbleIndex(p_62558_);
-@@ -93,6 +_,37 @@
+@@ -93,6 +_,40 @@
          }
  
          return this.data;
@@ -83,6 +83,9 @@
 +    /** Packs up to 4096 unpacked 4-bit light values from {@code src} into this layer (using Rust zero-copy JNI when active). */
 +    public int packAll(byte[] src) {
 +        int count = Math.min(4096, src.length);
++        if (count <= 0) {
++            return 0;
++        }
 +        byte[] abyte = this.data;
 +        if (abyte == null && count > 0) {
 +            int def = this.defaultValue & 15;

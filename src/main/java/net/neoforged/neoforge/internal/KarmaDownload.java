@@ -213,7 +213,7 @@ public final class KarmaDownload {
                 JsonObject finalAsset = findAsset(latestRelease, name);
                 if (finalAsset == null || !hasDigest(finalAsset)) return false;
                 verify(curJar, finalAsset.get("digest").getAsString(), finalAsset.get("size").getAsLong(), version, name.endsWith("-installer.jar"));
-                Files.move(curJar, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                moveReplace(curJar, target);
                 return true;
             } finally {
                 Files.deleteIfExists(curJar);

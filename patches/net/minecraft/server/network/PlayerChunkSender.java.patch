@@ -74,7 +74,7 @@
                      }
                  }
              }
-@@ -74,47 +_,56 @@
+@@ -74,47 +_,59 @@
      }
  
      private static void sendChunk(ServerGamePacketListenerImpl p_295237_, ServerLevel p_294963_, LevelChunk p_295144_) {
@@ -143,15 +143,16 @@
      }
  
      public void onChunkBatchReceivedByClient(float p_294462_) {
--        this.unacknowledgedBatches--;
++        if (this.unacknowledgedBatches == 0) {
++            return;
++        }
+         this.unacknowledgedBatches--;
 -        this.desiredChunksPerTick = Double.isNaN((double)p_294462_) ? 0.01F : Mth.clamp(p_294462_, 0.01F, 64.0F);
          if (this.unacknowledgedBatches == 0) {
--            this.batchQuota = 1.0F;
-+            return;
+             this.batchQuota = 1.0F;
          }
 -
 -        this.maxUnacknowledgedBatches = 10;
-+        this.unacknowledgedBatches--;
 +        float ceiling = this.memoryConnection ? MAX_CHUNKS_PER_TICK : 32.0F;
 +        this.desiredChunksPerTick = Float.isNaN(p_294462_) ? MIN_CHUNKS_PER_TICK : Mth.clamp(p_294462_, MIN_CHUNKS_PER_TICK, ceiling);
 +        this.maxUnacknowledgedBatches = this.memoryConnection ? MAX_UNACKNOWLEDGED_BATCHES : 8;

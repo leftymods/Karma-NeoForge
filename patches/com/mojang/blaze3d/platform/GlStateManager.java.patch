@@ -1,6 +1,6 @@
 --- a/com/mojang/blaze3d/platform/GlStateManager.java
 +++ b/com/mojang/blaze3d/platform/GlStateManager.java
-@@ -44,6 +_,24 @@
+@@ -44,6 +_,25 @@
          .mapToObj(p_157120_ -> new GlStateManager.TextureState())
          .toArray(GlStateManager.TextureState[]::new);
      private static final GlStateManager.ColorMask COLOR_MASK = new GlStateManager.ColorMask();
@@ -11,8 +11,9 @@
 +    private static int cachedScissorH = -1;
 +    private static int lastDrawFbo = -1;
 +
-+    /** Resets cached viewport/scissor state after a framebuffer resize or swapchain recreation. */
++    /** Resets cached viewport/scissor/blendEquation state after a framebuffer resize, swapchain recreation, or raw LWJGL restore. */
 +    public static void invalidateViewportAndScissor() {
++        cachedBlendEquation = -1;
 +        cachedScissorX = Integer.MIN_VALUE;
 +        cachedScissorY = Integer.MIN_VALUE;
 +        cachedScissorW = -1;
@@ -106,7 +107,7 @@
              STENCIL.func.func = p_84427_;
              STENCIL.func.ref = p_84428_;
              STENCIL.func.mask = p_84429_;
-@@ -944,5 +_,54 @@
+@@ -944,5 +_,55 @@
          public static int height() {
              return INSTANCE.height;
          }
@@ -159,5 +160,6 @@
 +        _stencilOp(state.stencilFail, state.stencilZFail, state.stencilZPass);
 +        SCISSOR.mode.setEnabled(state.scissorEnabled);
 +        _colorMask(state.colorMaskRed, state.colorMaskGreen, state.colorMaskBlue, state.colorMaskAlpha);
++        invalidateViewportAndScissor();
      }
  }

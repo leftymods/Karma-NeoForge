@@ -69,6 +69,15 @@
          this.waitUntilNextTick();
          p_129941_.stop();
          this.updateMobSpawningFlags();
+@@ -588,6 +_,8 @@
+         }
+ 
+         LOGGER.info("Stopping server");
++        net.minecraft.server.network.config.SynchronizeRegistriesTask.invalidateTagsCache();
++        net.neoforged.neoforge.network.ConfigSync.clearCache();
+         this.getConnection().stop();
+         this.isSaving = true;
+         if (this.playerList != null) {
 @@ -620,6 +_,7 @@
          for (ServerLevel serverlevel2 : this.getAllLevels()) {
              if (serverlevel2 != null) {
@@ -141,7 +150,7 @@
 +    }
 +
 +    public boolean isServerOverloaded() {
-+        return this.smoothedTickTimeMillis > 42.0F;
++        return this.smoothedTickTimeMillis > this.tickRateManager.millisecondsPerTick() * 0.84F;
 +    }
 +
      public void tickServer(BooleanSupplier p_129871_) {

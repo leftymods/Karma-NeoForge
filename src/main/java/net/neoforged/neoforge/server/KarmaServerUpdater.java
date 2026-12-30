@@ -31,6 +31,10 @@ import org.slf4j.Logger;
 public final class KarmaServerUpdater {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String DEFAULT_URL = "https://api.github.com/repos/leftymods/Karma-NeoForge/releases/latest";
+    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build();
     private static volatile boolean started;
 
     private KarmaServerUpdater() {}
@@ -70,7 +74,7 @@ public final class KarmaServerUpdater {
 
     private static void checkAndInstall(String url, Path serverDir) {
         try {
-            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NORMAL).build();
+            HttpClient client = HTTP_CLIENT;
             if (!"https".equalsIgnoreCase(URI.create(url).getScheme())) throw new IllegalArgumentException("HTTPS required");
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(10))
@@ -177,6 +181,12 @@ public final class KarmaServerUpdater {
         return p.exitValue() == 0;
     }
 
+    private static boolean isAllowedDownloadUrl(String url) {
+        return url != null
+                && (url.startsWith("https://github.com/")
+                || url.startsWith("https://objects.githubusercontent.com/"));
+    }
+
     @Nullable
     private static Asset pickAsset(JsonObject json, String suffix) {
         if (!json.has("assets") || !json.get("assets").isJsonArray()) return null;
@@ -186,7 +196,7 @@ public final class KarmaServerUpdater {
             JsonObject a = el.getAsJsonObject();
             String name = str(a, "name");
             String dl = str(a, "browser_download_url");
-            if (name == null || dl == null) continue;
+            if (name == null || dl == null || !isAllowedDownloadUrl(dl)) continue;
             if (name.matches("[A-Za-z0-9._-]+") && name.toLowerCase(Locale.ROOT).endsWith(suffix)) return new Asset(name, dl);
         }
         return null;

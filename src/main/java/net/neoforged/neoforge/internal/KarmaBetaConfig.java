@@ -58,10 +58,9 @@ public final class KarmaBetaConfig {
         if (loaded && file.equals(activeFile) && activeIsServer == isServer) {
             return;
         }
-        activeFile = file;
-        activeIsServer = isServer;
         Path marker = file.getParent() != null ? file.getParent().resolve(DEFAULT_MARKER) : null;
         boolean migrated = false;
+        boolean savedOk = true;
         if (Files.isRegularFile(file)) {
             Properties props = new Properties();
             try (InputStream in = Files.newInputStream(file)) {
@@ -70,6 +69,8 @@ public final class KarmaBetaConfig {
                 LOGGER.warn("Failed to read {}: {}", file, e.getMessage());
                 return;
             }
+            activeFile = file;
+            activeIsServer = isServer;
             betaEnabled = Boolean.parseBoolean(props.getProperty(KEY_BETA, "false"));
             hideNotice = Boolean.parseBoolean(props.getProperty(KEY_HIDE_NOTICE, "false"));
             customJavaEnabled = Boolean.parseBoolean(props.getProperty(KEY_CUSTOM_JAVA, "true"));
@@ -84,18 +85,20 @@ public final class KarmaBetaConfig {
                     vulkanEnabled = false;
                 }
                 migrated = true;
-                save(file, isServer);
+                savedOk = save(file, isServer);
             }
         } else {
+            activeFile = file;
+            activeIsServer = isServer;
             betaEnabled = false;
             hideNotice = false;
             customJavaEnabled = true;
             vulkanEnabled = false;
             ferriteModeEnabled = true;
-            save(file, isServer);
+            savedOk = save(file, isServer);
         }
         loaded = true;
-        if (marker != null && !Files.exists(marker)) {
+        if (savedOk && marker != null && !Files.exists(marker)) {
             try {
                 Files.createDirectories(marker.getParent());
                 Files.writeString(marker, "v4\n", StandardCharsets.UTF_8);
@@ -167,7 +170,7 @@ public final class KarmaBetaConfig {
         }
     }
 
-    private static void save(Path file, boolean isServer) {
+    private static boolean save(Path file, boolean isServer) {
         try {
             if (file.getParent() != null) Files.createDirectories(file.getParent());
             Properties props = new Properties();
@@ -192,11 +195,13 @@ public final class KarmaBetaConfig {
                 } catch (IOException atomicEx) {
                     Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
                 }
+                return true;
             } finally {
                 Files.deleteIfExists(tmp);
             }
         } catch (IOException e) {
             LOGGER.warn("Failed to write {}: {}", file, e.getMessage());
+            return false;
         }
     }
 }

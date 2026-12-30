@@ -245,16 +245,16 @@ public final class KarmaUpdateChecker {
                         sb.append("  $code = $LASTEXITCODE\n");
                         sb.append("  ('EXIT ' + $code + ' ' + (Get-Date -Format o)) | Add-Content -LiteralPath $log -Encoding UTF8\n");
                         sb.append("  if ($code -eq 0) {\n");
-                        sb.append("    try { Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('Karma NeoForge ").append(esc(newVer)).append(" установлен! Можно запускать игру.','Karma NeoForge') | Out-Null } catch {}\n");
+                        sb.append("    ('OK Karma NeoForge ").append(esc(newVer)).append(" installed') | Add-Content -LiteralPath $log -Encoding UTF8\n");
                         sb.append("  } else {\n");
-                        sb.append("    try { Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('Ошибка установки Karma NeoForge ").append(esc(newVer)).append(" (код ' + $code + '). См. karma-updates/install-").append(esc(newVer)).append(".log','Karma NeoForge') | Out-Null } catch {}\n");
+                        sb.append("    ('FAIL code=' + $code) | Add-Content -LiteralPath $log -Encoding UTF8\n");
                         sb.append("  }\n");
                         sb.append("} catch { ('ERROR ' + $_.Exception.Message) | Add-Content -LiteralPath $log -Encoding UTF8 }\n");
                         Files.writeString(ps1, sb.toString(), StandardCharsets.UTF_8);
-                        // Launch via cmd start /B so the installer helper survives JVM exit on Windows.
-                        new ProcessBuilder("cmd.exe", "/c", "start", "", "/B",
-                                "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                                "-WindowStyle", "Hidden", "-File", ps1.toAbsolutePath().toString())
+                        // Launch detached PowerShell directly (avoids cmd.exe quote-stripping on paths with spaces).
+                        new ProcessBuilder("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                "-WindowStyle", "Hidden", "-Command",
+                                "Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','" + esc(ps1.toAbsolutePath().toString()) + "')")
                                 .directory(absGameDir.toFile())
                                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                                 .redirectError(ProcessBuilder.Redirect.DISCARD)

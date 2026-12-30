@@ -6,7 +6,7 @@
      public static final ConfigurationTask.Type TYPE = new ConfigurationTask.Type("synchronize_registries");
 +    // Karma: cache serialized worldgen registry packets & tags per (registries, knownPacks) across joining players.
 +    private static volatile CachedSync cachedSync;
-+    private static volatile long tagsVersion;
++    private static final java.util.concurrent.atomic.AtomicLong TAGS_VERSION = new java.util.concurrent.atomic.AtomicLong();
      private final List<KnownPack> requestedPacks;
      private final LayeredRegistryAccess<RegistryLayer> registries;
  
@@ -39,7 +39,7 @@
 +    }
 +
 +    public static void invalidateTagsCache() {
-+        tagsVersion++;
++        TAGS_VERSION.incrementAndGet();
 +        cachedSync = null;
 +    }
 +
@@ -58,7 +58,7 @@
 -            (p_326010_, p_326361_) -> p_325923_.accept(new ClientboundRegistryDataPacket(p_326010_, p_326361_))
 -        );
 -        p_325923_.accept(new ClientboundUpdateTagsPacket(TagNetworkSerialization.serializeTagsToNetwork(this.registries)));
-+        long currentTagsVersion = tagsVersion;
++        long currentTagsVersion = TAGS_VERSION.get();
 +        CachedSync cached = cachedSync;
 +        if (cached == null || !cached.matches(this.registries, p_326322_, currentTagsVersion)) {
 +            DynamicOps<Tag> dynamicops = this.registries.compositeAccess().createSerializationContext(NbtOps.INSTANCE);
@@ -71,7 +71,7 @@
 +            );
 +            ClientboundUpdateTagsPacket tagsPacket = new ClientboundUpdateTagsPacket(TagNetworkSerialization.serializeTagsToNetwork(this.registries));
 +            cached = new CachedSync(this.registries, Set.copyOf(p_326322_), currentTagsVersion, List.copyOf(packets), tagsPacket);
-+            if (tagsVersion == currentTagsVersion) {
++            if (TAGS_VERSION.get() == currentTagsVersion) {
 +                cachedSync = cached;
 +            }
 +        }

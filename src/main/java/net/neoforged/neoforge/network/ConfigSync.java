@@ -23,24 +23,28 @@ import org.jetbrains.annotations.ApiStatus;
 public final class ConfigSync {
     private record CachedConfig(long size, long mtimeMs, byte[] bytes) {}
 
-    private static final ConcurrentHashMap<String, CachedConfig> CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Path, CachedConfig> CACHE = new ConcurrentHashMap<>();
 
     private ConfigSync() {}
+
+    public static void clearCache() {
+        CACHE.clear();
+    }
 
     public static List<ConfigFilePayload> syncConfigs() {
         return ModConfigs.getConfigSet(ModConfig.Type.SERVER).stream().map(mc -> {
             String fileName = mc.getFileName();
-            Path path = mc.getFullPath();
+            Path path = mc.getFullPath().toAbsolutePath().normalize();
             try {
                 long size = Files.size(path);
                 FileTime ft = Files.getLastModifiedTime(path);
                 long mtime = ft.toMillis();
-                CachedConfig cached = CACHE.get(fileName);
+                CachedConfig cached = CACHE.get(path);
                 if (cached != null && cached.size == size && cached.mtimeMs == mtime) {
                     return new ConfigFilePayload(fileName, cached.bytes);
                 }
                 byte[] bytes = Files.readAllBytes(path);
-                CACHE.put(fileName, new CachedConfig(size, mtime, bytes));
+                CACHE.put(path, new CachedConfig(size, mtime, bytes));
                 return new ConfigFilePayload(fileName, bytes);
             } catch (IOException e) {
                 throw new RuntimeException(e);

@@ -1,6 +1,6 @@
 --- a/net/minecraft/world/level/block/state/StateHolder.java
 +++ b/net/minecraft/world/level/block/state/StateHolder.java
-@@ -148,7 +_,114 @@
+@@ -148,7 +_,119 @@
                  }
              }
  
@@ -44,6 +44,11 @@
 +        int propertyIndex(Object rowKey) {
 +            for (int i = 0; i < this.properties.length; i++) {
 +                if (this.properties[i] == rowKey) {
++                    return i;
++                }
++            }
++            for (int i = 0; i < this.properties.length; i++) {
++                if (this.properties[i].equals(rowKey)) {
 +                    return i;
 +                }
 +            }

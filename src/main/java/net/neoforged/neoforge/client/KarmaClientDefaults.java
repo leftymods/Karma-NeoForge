@@ -921,7 +921,18 @@ public final class KarmaClientDefaults {
         }
         String text = Files.readString(file, StandardCharsets.UTF_8);
         if (text.contains(from)) {
-            Files.writeString(file, text.replace(from, to), StandardCharsets.UTF_8);
+            Path parent = file.getParent();
+            Path tmp = Files.createTempFile(parent != null ? parent : Path.of("."), "karma-cfg-", ".tmp");
+            try {
+                Files.writeString(tmp, text.replace(from, to), StandardCharsets.UTF_8);
+                try {
+                    Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                    Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(tmp);
+            }
             LOGGER.info("Karma default updated in {}: {} -> {}", file.getFileName(), from, to);
         }
     }
