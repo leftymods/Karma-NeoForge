@@ -61,7 +61,8 @@
 +                // Overloaded servers already skip natural spawning on odd ticks. Do not scan
 +                // every entity for a spawn state that cannot be consumed during that tick.
 +                boolean evenTick = (this.level.getGameTime() & 1L) == 0L;
-+                boolean prepareSpawns = evenTick || !(this.level.getServer().isTickOverBudget(36_000_000L) || this.level.getServer().isServerOverloaded());
++                boolean serverOverloaded = this.level.getServer().isTickOverBudget(36_000_000L) || this.level.getServer().isServerOverloaded();
++                boolean prepareSpawns = evenTick || !serverOverloaded;
 +                NaturalSpawner.SpawnState naturalspawner$spawnstate = null;
 +                if (prepareSpawns) {
 +                    int l = this.distanceManager.getNaturalSpawnChunkCount();
@@ -77,7 +78,6 @@
                  boolean flag = this.level.getLevelData().getGameTime() % 400L == 0L;
  
 -                for (ServerChunkCache.ChunkAndHolder serverchunkcache$chunkandholder : list) {
-+                boolean serverOverloaded = this.level.getServer().isTickOverBudget(36_000_000L) || this.level.getServer().isServerOverloaded();
 +                boolean allowSpawningThisTick = naturalspawner$spawnstate != null && (!serverOverloaded || evenTick);
 +                boolean skipRandomTicks = serverOverloaded && this.level.getServer().isTickOverBudget(40_000_000L);
 +                for (int idx = 0, size = list.size(); idx < size; idx++) {

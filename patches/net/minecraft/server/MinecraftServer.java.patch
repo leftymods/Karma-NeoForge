@@ -272,7 +272,12 @@
                  this
              )
              .thenCompose(
-@@ -1478,6 +_,7 @@
+@@ -1474,10 +_,12 @@
+                     );
+                     this.worldData.setDataConfiguration(worlddataconfiguration);
+                     this.resources.managers.updateRegistryTags();
++                    net.minecraft.server.network.config.SynchronizeRegistriesTask.invalidateTagsCache();
+                     this.getPlayerList().saveAll();
                      this.getPlayerList().reloadResources();
                      this.functionManager.replaceLibrary(this.resources.managers.getFunctionLibrary());
                      this.structureTemplateManager.onResourceManagerReload(this.resources.resourceManager);

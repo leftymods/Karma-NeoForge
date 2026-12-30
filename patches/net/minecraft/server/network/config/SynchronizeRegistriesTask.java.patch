@@ -1,6 +1,84 @@
 --- a/net/minecraft/server/network/config/SynchronizeRegistriesTask.java
 +++ b/net/minecraft/server/network/config/SynchronizeRegistriesTask.java
-@@ -45,11 +_,10 @@
+@@ -20,9 +_,45 @@
+ 
+ public class SynchronizeRegistriesTask implements ConfigurationTask {
+     public static final ConfigurationTask.Type TYPE = new ConfigurationTask.Type("synchronize_registries");
++    // Karma: cache serialized worldgen registry packets & tags per (registries, knownPacks) across joining players.
++    private static volatile CachedSync cachedSync;
++    private static volatile long tagsVersion;
+     private final List<KnownPack> requestedPacks;
+     private final LayeredRegistryAccess<RegistryLayer> registries;
+ 
++    private static final class CachedSync {
++        final java.lang.ref.WeakReference<LayeredRegistryAccess<RegistryLayer>> registriesRef;
++        final Set<KnownPack> knownPacks;
++        final long tagsVersion;
++        final List<ClientboundRegistryDataPacket> registryPackets;
++        final ClientboundUpdateTagsPacket tagsPacket;
++
++        CachedSync(
++            LayeredRegistryAccess<RegistryLayer> registries,
++            Set<KnownPack> knownPacks,
++            long tagsVersion,
++            List<ClientboundRegistryDataPacket> registryPackets,
++            ClientboundUpdateTagsPacket tagsPacket
++        ) {
++            this.registriesRef = new java.lang.ref.WeakReference<>(registries);
++            this.knownPacks = knownPacks;
++            this.tagsVersion = tagsVersion;
++            this.registryPackets = registryPackets;
++            this.tagsPacket = tagsPacket;
++        }
++
++        boolean matches(LayeredRegistryAccess<RegistryLayer> registries, Set<KnownPack> knownPacks, long tagsVersion) {
++            return this.tagsVersion == tagsVersion
++                && this.registriesRef.get() == registries
++                && this.knownPacks.equals(knownPacks);
++        }
++    }
++
++    public static void invalidateTagsCache() {
++        tagsVersion++;
++        cachedSync = null;
++    }
++
+     public SynchronizeRegistriesTask(List<KnownPack> p_326209_, LayeredRegistryAccess<RegistryLayer> p_326049_) {
+         this.requestedPacks = p_326209_;
+         this.registries = p_326049_;
+@@ -34,22 +_,34 @@
+     }
+ 
+     private void sendRegistries(Consumer<Packet<?>> p_325923_, Set<KnownPack> p_326322_) {
+-        DynamicOps<Tag> dynamicops = this.registries.compositeAccess().createSerializationContext(NbtOps.INSTANCE);
+-        RegistrySynchronization.packRegistries(
+-            dynamicops,
+-            this.registries.getAccessFrom(RegistryLayer.WORLDGEN),
+-            p_326322_,
+-            (p_326010_, p_326361_) -> p_325923_.accept(new ClientboundRegistryDataPacket(p_326010_, p_326361_))
+-        );
+-        p_325923_.accept(new ClientboundUpdateTagsPacket(TagNetworkSerialization.serializeTagsToNetwork(this.registries)));
++        long currentTagsVersion = tagsVersion;
++        CachedSync cached = cachedSync;
++        if (cached == null || !cached.matches(this.registries, p_326322_, currentTagsVersion)) {
++            DynamicOps<Tag> dynamicops = this.registries.compositeAccess().createSerializationContext(NbtOps.INSTANCE);
++            java.util.ArrayList<ClientboundRegistryDataPacket> packets = new java.util.ArrayList<>();
++            RegistrySynchronization.packRegistries(
++                dynamicops,
++                this.registries.getAccessFrom(RegistryLayer.WORLDGEN),
++                p_326322_,
++                (p_326010_, p_326361_) -> packets.add(new ClientboundRegistryDataPacket(p_326010_, p_326361_))
++            );
++            ClientboundUpdateTagsPacket tagsPacket = new ClientboundUpdateTagsPacket(TagNetworkSerialization.serializeTagsToNetwork(this.registries));
++            cached = new CachedSync(this.registries, Set.copyOf(p_326322_), currentTagsVersion, List.copyOf(packets), tagsPacket);
++            if (tagsVersion == currentTagsVersion) {
++                cachedSync = cached;
++            }
++        }
++        for (int i = 0, size = cached.registryPackets.size(); i < size; i++) {
++            p_325923_.accept(cached.registryPackets.get(i));
++        }
++        p_325923_.accept(cached.tagsPacket);
      }
  
      public void handleResponse(List<KnownPack> p_326076_, Consumer<Packet<?>> p_326167_) {
