@@ -64,6 +64,17 @@
          GL30.glBindFramebuffer(p_84487_, p_84488_);
      }
  
+@@ -355,6 +_,10 @@
+ 
+     public static void _glDeleteFramebuffers(int p_84503_) {
+         RenderSystem.assertOnRenderThreadOrInit();
++        if (p_84503_ == lastDrawFbo) {
++            lastDrawFbo = 0;
++            invalidateViewportAndScissor();
++        }
+         GL30.glDeleteFramebuffers(p_84503_);
+     }
+ 
 @@ -614,11 +_,16 @@
  
      public static void _viewport(int p_84431_, int p_84432_, int p_84433_, int p_84434_) {

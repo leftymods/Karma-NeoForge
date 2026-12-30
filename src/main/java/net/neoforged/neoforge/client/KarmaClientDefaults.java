@@ -161,7 +161,7 @@ public final class KarmaClientDefaults {
                     ? "https://github.com/leftymods/Karma-NeoForge/releases/download/v" + version + "/karma-vulkan-zink.zip"
                     : null;
             String latestUrl = "https://github.com/leftymods/Karma-NeoForge/releases/latest/download/karma-vulkan-zink.zip";
-            JDialog dialog = showDownloadDialog("Karma NeoForge", "Скачиваю Vulkan (Zink)...");
+            DialogHandle dialog = showDownloadDialog("Karma NeoForge", "Скачиваю Vulkan (Zink)...");
             try {
                 Path zip = null;
                 if (verUrl != null) zip = downloadZip(verUrl, gameDir, version);
@@ -218,7 +218,7 @@ public final class KarmaClientDefaults {
                     ? "https://github.com/leftymods/Karma-NeoForge/releases/download/v" + version + "/" + KARMA_JDK_ZIP
                     : null;
             String latestUrl = "https://github.com/leftymods/Karma-NeoForge/releases/latest/download/" + KARMA_JDK_ZIP;
-            JDialog dialog = showDownloadDialog("Karma NeoForge", "Скачиваю Karma JDK 21...");
+            DialogHandle dialog = showDownloadDialog("Karma NeoForge", "Скачиваю Karma JDK 21...");
             try {
                 Path zip = null;
                 if (verUrl != null) zip = downloadJdkZip(verUrl, gameDir, version);
@@ -758,7 +758,7 @@ public final class KarmaClientDefaults {
             Path edTarget = customLibs.resolve(ED_REL);
             Path installer = customLibs.resolve("net/neoforged/neoforge").resolve(version).resolve("neoforge-" + version + "-installer.jar");
             if (!Files.isRegularFile(edTarget)) {
-                JDialog dialog = showDownloadDialog("Karma NeoForge", "Скачиваю библиотеки...");
+                DialogHandle dialog = showDownloadDialog("Karma NeoForge", "Скачиваю библиотеки...");
                 try {
                     boolean downloaded = downloadFromGitHub(version, edTarget);
                     if (!downloaded && Files.isRegularFile(installer)) {
@@ -858,11 +858,17 @@ public final class KarmaClientDefaults {
         return false;
     }
 
-    private static JDialog showDownloadDialog(String title, String message) {
+    private static final class DialogHandle {
+        final AtomicBoolean closed = new AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicReference<JDialog> dialog = new java.util.concurrent.atomic.AtomicReference<>();
+    }
+
+    private static DialogHandle showDownloadDialog(String title, String message) {
         if (GraphicsEnvironment.isHeadless()) return null;
+        DialogHandle handle = new DialogHandle();
         try {
-            java.util.concurrent.atomic.AtomicReference<JDialog> holder = new java.util.concurrent.atomic.AtomicReference<>();
             SwingUtilities.invokeLater(() -> {
+                if (handle.closed.get()) return;
                 JDialog d = new JDialog();
                 d.setTitle(title);
                 JPanel panel = new JPanel(new BorderLayout(0, 8));
@@ -876,18 +882,26 @@ public final class KarmaClientDefaults {
                 d.setSize(Math.max(280, d.getWidth()), d.getHeight());
                 d.setLocationRelativeTo(null);
                 d.setAlwaysOnTop(true);
+                handle.dialog.set(d);
+                if (handle.closed.get()) {
+                    d.dispose();
+                    return;
+                }
                 d.setVisible(true);
-                holder.set(d);
             });
-            return holder.get();
+            return handle;
         } catch (Exception ignored) {
             return null;
         }
     }
 
-    private static void closeDialog(JDialog dialog) {
-        if (dialog == null) return;
-        SwingUtilities.invokeLater(dialog::dispose);
+    private static void closeDialog(DialogHandle handle) {
+        if (handle == null) return;
+        handle.closed.set(true);
+        SwingUtilities.invokeLater(() -> {
+            JDialog d = handle.dialog.getAndSet(null);
+            if (d != null) d.dispose();
+        });
     }
 
     private static String sha1(Path file) throws Exception {

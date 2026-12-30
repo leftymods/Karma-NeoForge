@@ -54,8 +54,9 @@ public final class KarmaLogRateLimitFilter extends AbstractFilter {
     public Result filter(LogEvent event) {
         if (event == null) return Result.NEUTRAL;
         Level level = event.getLevel();
-        if (level == null || level.isMoreSpecificThan(Level.FATAL)) return Result.NEUTRAL;
-        if (!level.isLessSpecificThan(Level.WARN) && level != Level.INFO) return Result.NEUTRAL;
+        if (level == null || (level != Level.WARN && level != Level.ERROR && level != Level.INFO)) {
+            return Result.NEUTRAL;
+        }
 
         String logger = event.getLoggerName();
         if (logger != null && logger.contains("Karma")) return Result.NEUTRAL;
@@ -78,7 +79,10 @@ public final class KarmaLogRateLimitFilter extends AbstractFilter {
 
         long now = System.currentTimeMillis();
         if (buckets.size() > MAX_KEYS) {
-            buckets.clear();
+            buckets.entrySet().removeIf(e -> now - e.getValue().windowStartMs > WINDOW_MS);
+            if (buckets.size() > MAX_KEYS) {
+                return Result.NEUTRAL;
+            }
         }
         Bucket b = buckets.computeIfAbsent(key, k -> new Bucket(now));
         if (now - b.windowStartMs > WINDOW_MS) {

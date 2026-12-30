@@ -161,7 +161,7 @@ public final class KarmaVulkanBackend {
         // stalls + emulated alpha-only glClear every frame unless a Screen is open or explicitly forced.
         if (!forceOpaqueAlways) {
             net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
-            if (mc != null && mc.level != null && mc.screen == null) {
+            if (mc != null && mc.level != null && mc.screen == null && mc.getOverlay() == null) {
                 return;
             }
         }

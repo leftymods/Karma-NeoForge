@@ -167,6 +167,18 @@
          p_294215_.connection.chunkSender.dropChunk(p_294215_, p_294758_);
      }
  
+@@ -841,6 +_,11 @@
+         return Iterables.unmodifiableIterable(this.visibleChunkMap.values());
+     }
+ 
++    /** Direct unmodifiable Collection view without Guava Iterators$1 wrapping for ServerChunkCache.tickChunks(). */
++    java.util.Collection<ChunkHolder> rawVisibleChunks() {
++        return this.visibleChunkMap.values();
++    }
++
+     void dumpChunks(Writer p_140275_) throws IOException {
+         CsvOutput csvoutput = CsvOutput.builder()
+             .addColumn("x")
 @@ -1018,6 +_,7 @@
                  this.playerMap.unIgnorePlayer(p_140185_);
              }

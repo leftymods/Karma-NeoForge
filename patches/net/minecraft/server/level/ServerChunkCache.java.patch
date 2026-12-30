@@ -42,7 +42,8 @@
 +            List<ServerChunkCache.ChunkAndHolder> list = this.reusableTickingChunks;
 +            list.clear();
  
-             for (ChunkHolder chunkholder : this.chunkMap.getChunks()) {
+-            for (ChunkHolder chunkholder : this.chunkMap.getChunks()) {
++            for (ChunkHolder chunkholder : this.chunkMap.rawVisibleChunks()) {
                  LevelChunk levelchunk = chunkholder.getTickingChunk();
                  if (levelchunk != null) {
 -                    list.add(new ServerChunkCache.ChunkAndHolder(levelchunk, chunkholder));

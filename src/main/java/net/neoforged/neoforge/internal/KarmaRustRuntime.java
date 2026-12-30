@@ -24,10 +24,11 @@ public final class KarmaRustRuntime {
 
     private KarmaRustRuntime() {}
 
-    public static void initialize(Path gameDir) {
-        if (!INITIALIZED.compareAndSet(false, true)) {
+    public static synchronized void initialize(Path gameDir) {
+        if (INITIALIZED.get()) {
             return;
         }
+        INITIALIZED.set(true);
         if (!KarmaBetaConfig.isCustomJavaEnabled()) {
             LOGGER.info("KarmaRustRuntime disabled (customJavaEnabled=false)");
             return;

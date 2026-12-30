@@ -65,7 +65,9 @@ public final class KarmaDownload {
             } else if (zip.getEntry("net/neoforged/neoforge/common/NeoForge.class") == null) {
                 throw new IOException("Not a NeoForge jar");
             } else {
-                try (var stream = zip.getInputStream(zip.getEntry("META-INF/MANIFEST.MF"))) {
+                var manifestEntry = zip.getEntry("META-INF/MANIFEST.MF");
+                if (manifestEntry == null) throw new IOException("Missing META-INF/MANIFEST.MF");
+                try (var stream = zip.getInputStream(manifestEntry)) {
                     var attributes = new java.util.jar.Manifest(stream).getAttributes("net/neoforged/neoforge/internal/versions/neoforge/");
                     if (attributes == null || !version.equals(attributes.getValue("Implementation-Version"))) throw new IOException("Universal version mismatch");
                 }
@@ -102,7 +104,7 @@ public final class KarmaDownload {
                             progress.update("apply", "Применение изменений " + name, 0f);
                             KarmaDelta.apply(base, patch, tmp, size, f -> progress.update("apply", "Применение изменений " + name, (float) f));
                             verify(tmp, digest, size, version, name.endsWith("-installer.jar"));
-                            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                            moveReplace(tmp, target);
                             return;
                         } catch (IOException | RuntimeException invalid) {
                             System.err.println("Karma delta unavailable, using full jar: " + invalid);
@@ -118,13 +120,21 @@ public final class KarmaDownload {
                 var response = sendWithRetry(client, request, () -> info -> new CountingBodySubscriber(tmp, size, f -> progress.update("download", "Загрузка " + name, (float) f)));
                 if (response.statusCode() != 200) throw new IOException("HTTP " + response.statusCode());
                 verify(tmp, digest, size, version, name.endsWith("-installer.jar"));
-                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                moveReplace(tmp, target);
                 return;
             } finally {
                 Files.deleteIfExists(tmp);
             }
         }
         throw new IOException("Unknown release asset");
+    }
+
+    private static void moveReplace(Path src, Path dst) throws IOException {
+        try {
+            Files.move(src, dst, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     /**
