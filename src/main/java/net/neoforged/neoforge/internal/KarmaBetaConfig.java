@@ -20,7 +20,7 @@ import org.slf4j.LoggerFactory;
 public final class KarmaBetaConfig {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaBetaConfig.class);
     public static final String FILE_NAME = "karma-experimental.properties";
-    private static final String DEFAULT_MARKER = ".karma-defaults-v4";
+    private static final String DEFAULT_MARKER = ".karma-defaults-v5";
     private static final String KEY_BETA = "betaFeaturesEnabled";
     private static final String KEY_HIDE_NOTICE = "hideBetaNotice";
     private static final String KEY_CUSTOM_JAVA = "customJavaEnabled";
@@ -77,8 +77,9 @@ public final class KarmaBetaConfig {
             vulkanEnabled = Boolean.parseBoolean(props.getProperty(KEY_VULKAN, "false"));
             ferriteModeEnabled = Boolean.parseBoolean(props.getProperty(KEY_FERRITE, "true"));
             if (marker == null || !Files.exists(marker)) {
-                // One-time migration (v4): keep native OpenGL as the default (Vulkan/Zink is opt-in),
-                // while enabling customJavaEnabled and ferriteModeEnabled by default.
+                // One-time migration (v5): disable hot-swap (betaFeaturesEnabled) and Vulkan/Zink by default,
+                // while keeping customJavaEnabled and ferriteModeEnabled enabled by default.
+                betaEnabled = false;
                 customJavaEnabled = true;
                 ferriteModeEnabled = true;
                 if (!isServer) {
@@ -101,13 +102,13 @@ public final class KarmaBetaConfig {
         if (savedOk && marker != null && !Files.exists(marker)) {
             try {
                 Files.createDirectories(marker.getParent());
-                Files.writeString(marker, "v4\n", StandardCharsets.UTF_8);
+                Files.writeString(marker, "v5\n", StandardCharsets.UTF_8);
             } catch (IOException e) {
                 LOGGER.warn("Failed to write {}: {}", marker, e.getMessage());
             }
         }
         if (migrated) {
-            LOGGER.info("Migrated {} to native OpenGL default (vulkanEnabled=false, customJavaEnabled=true, ferriteModeEnabled=true)", file.getFileName());
+            LOGGER.info("Migrated {} to defaults v5 (betaFeaturesEnabled=false, vulkanEnabled=false, customJavaEnabled=true, ferriteModeEnabled=true)", file.getFileName());
         }
         LOGGER.info("Loaded {} (betaFeaturesEnabled={}, hideBetaNotice={}, customJavaEnabled={}, vulkanEnabled={}, ferriteModeEnabled={})",
                 file.getFileName(), betaEnabled, hideNotice, customJavaEnabled, vulkanEnabled, ferriteModeEnabled);
