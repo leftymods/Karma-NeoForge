@@ -1,6 +1,6 @@
 --- a/net/minecraft/client/gui/screens/inventory/EffectRenderingInventoryScreen.java
 +++ b/net/minecraft/client/gui/screens/inventory/EffectRenderingInventoryScreen.java
-@@ -47,12 +_,17 @@
+@@ -47,12 +_,25 @@
          Collection<MobEffectInstance> collection = this.minecraft.player.getActiveEffects();
          if (!collection.isEmpty() && j >= 32) {
              boolean flag = j >= 120;
@@ -15,7 +15,15 @@
  
 -            Iterable<MobEffectInstance> iterable = Ordering.natural().sortedCopy(collection);
 +
-+            Iterable<MobEffectInstance> iterable = collection.stream().filter(net.neoforged.neoforge.client.ClientHooks::shouldRenderEffect).sorted().collect(java.util.stream.Collectors.toList());
++            List<MobEffectInstance> iterable = new java.util.ArrayList<>(collection.size());
++            for (MobEffectInstance mobeffectinstance : collection) {
++                if (net.neoforged.neoforge.client.ClientHooks.shouldRenderEffect(mobeffectinstance)) {
++                    iterable.add(mobeffectinstance);
++                }
++            }
++            if (iterable.size() > 1) {
++                java.util.Collections.sort(iterable);
++            }
              this.renderBackgrounds(p_281945_, i, k, iterable, flag);
              this.renderIcons(p_281945_, i, k, iterable, flag);
              if (flag) {
