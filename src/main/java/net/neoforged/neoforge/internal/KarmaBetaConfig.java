@@ -6,6 +6,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Properties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,7 +57,6 @@ public final class KarmaBetaConfig {
     private static synchronized void load(Path file, boolean isServer) {
         activeFile = file;
         activeIsServer = isServer;
-        loaded = true;
         Path marker = file.getParent() != null ? file.getParent().resolve(DEFAULT_MARKER) : null;
         boolean migrated = false;
         if (Files.isRegularFile(file)) {
@@ -65,6 +65,7 @@ public final class KarmaBetaConfig {
                 props.load(in);
             } catch (IOException e) {
                 LOGGER.warn("Failed to read {}: {}", file, e.getMessage());
+                return;
             }
             betaEnabled = Boolean.parseBoolean(props.getProperty(KEY_BETA, "false"));
             hideNotice = Boolean.parseBoolean(props.getProperty(KEY_HIDE_NOTICE, "false"));
@@ -90,6 +91,7 @@ public final class KarmaBetaConfig {
             ferriteModeEnabled = true;
             save(file, isServer);
         }
+        loaded = true;
         if (marker != null && !Files.exists(marker)) {
             try {
                 Files.createDirectories(marker.getParent());
@@ -176,8 +178,19 @@ public final class KarmaBetaConfig {
             String comment = isServer
                     ? "Karma NeoForge experimental settings (hot-swap mod manager). Restart required after changes."
                     : "Karma NeoForge client experimental settings. Restart required after toggling betaFeaturesEnabled.";
-            try (OutputStream out = Files.newOutputStream(file)) {
-                props.store(out, comment);
+            Path parent = file.getParent();
+            Path tmp = Files.createTempFile(parent != null ? parent : Path.of("."), "karma-exp-", ".tmp");
+            try {
+                try (OutputStream out = Files.newOutputStream(tmp)) {
+                    props.store(out, comment);
+                }
+                try {
+                    Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (IOException atomicEx) {
+                    Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(tmp);
             }
         } catch (IOException e) {
             LOGGER.warn("Failed to write {}: {}", file, e.getMessage());

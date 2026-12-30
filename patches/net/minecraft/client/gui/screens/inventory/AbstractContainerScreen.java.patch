@@ -14,16 +14,22 @@
          RenderSystem.disableDepthTest();
          p_283479_.pose().pushPose();
          p_283479_.pose().translate((float)i, (float)j, 0.0F);
-@@ -105,15 +_,12 @@
- 
-             if (this.isHovering(slot, (double)p_283661_, (double)p_281248_) && slot.isActive()) {
-                 this.hoveredSlot = slot;
+@@ -101,19 +_,15 @@
+             Slot slot = this.menu.slots.get(k);
+             if (slot.isActive()) {
+                 this.renderSlot(p_283479_, slot);
+-            }
+-
+-            if (this.isHovering(slot, (double)p_283661_, (double)p_281248_) && slot.isActive()) {
+-                this.hoveredSlot = slot;
 -                int l = slot.x;
 -                int i1 = slot.y;
 -                if (this.hoveredSlot.isHighlightable()) {
 -                    renderSlotHighlight(p_283479_, l, i1, 0);
--                }
-+                this.renderSlotHighlight(p_283479_, slot, p_283661_, p_281248_, p_281886_);
++                if (this.isHovering(slot, (double)p_283661_, (double)p_281248_)) {
++                    this.hoveredSlot = slot;
++                    this.renderSlotHighlight(p_283479_, slot, p_283661_, p_281248_, p_281886_);
+                 }
              }
          }
  

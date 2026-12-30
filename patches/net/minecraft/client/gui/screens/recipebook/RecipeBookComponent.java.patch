@@ -1,5 +1,28 @@
 --- a/net/minecraft/client/gui/screens/recipebook/RecipeBookComponent.java
 +++ b/net/minecraft/client/gui/screens/recipebook/RecipeBookComponent.java
+@@ -1,7 +_,7 @@
+ package net.minecraft.client.gui.screens.recipebook;
+ 
+ import com.google.common.collect.Lists;
+-import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
++import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+ import it.unimi.dsi.fastutil.objects.ObjectSet;
+ import java.util.List;
+ import java.util.Locale;
+@@ -75,6 +_,13 @@
+     private final RecipeBookPage recipeBookPage = new RecipeBookPage();
+     private final StackedContents stackedContents = new StackedContents();
+     private int timesInventoryChanged;
++    private boolean collectionsValid;
++    @Nullable
++    private RecipeBookCategories lastCollectionCategory;
++    private boolean lastCollectionFiltering;
++    private String lastCollectionSearch = "";
++    private int lastCollectionInventoryVersion = Integer.MIN_VALUE;
++    private List<RecipeCollection> cachedFilteredCollections = List.of();
+     private boolean ignoreTextInput;
+     private boolean visible;
+     private boolean widthTooNarrow;
 @@ -115,7 +_,7 @@
          this.initFilterButtonTextures();
          this.tabButtons.clear();
@@ -9,30 +32,46 @@
              this.tabButtons.add(new RecipeBookTabButton(recipebookcategories));
          }
  
-@@ -192,23 +_,36 @@
+@@ -191,26 +_,55 @@
+     }
  
      private void updateCollections(boolean p_100383_) {
-         List<RecipeCollection> list = this.book.getCollection(this.selectedTab.getCategory());
+-        List<RecipeCollection> list = this.book.getCollection(this.selectedTab.getCategory());
 -        list.forEach(p_302149_ -> p_302149_.canCraft(this.stackedContents, this.menu.getGridWidth(), this.menu.getGridHeight(), this.book));
 -        List<RecipeCollection> list1 = Lists.newArrayList(list);
 -        list1.removeIf(p_100368_ -> !p_100368_.hasKnownRecipes());
 -        list1.removeIf(p_100360_ -> !p_100360_.hasFitting());
++        RecipeBookCategories category = this.selectedTab.getCategory();
++        boolean filtering = this.book.isFiltering(this.menu);
          String s = this.searchBox.getValue();
++        int invVersion = this.minecraft.player.getInventory().getTimesChanged();
++        if (this.collectionsValid
++            && invVersion == this.lastCollectionInventoryVersion
++            && filtering == this.lastCollectionFiltering
++            && category == this.lastCollectionCategory
++            && s.equals(this.lastCollectionSearch)) {
++            this.recipeBookPage.updateCollections(this.cachedFilteredCollections, p_100383_);
++            return;
++        }
++        List<RecipeCollection> list = this.book.getCollection(category);
 +        ObjectSet<RecipeCollection> objectset = null;
          if (!s.isEmpty()) {
              ClientPacketListener clientpacketlistener = this.minecraft.getConnection();
              if (clientpacketlistener != null) {
 -                ObjectSet<RecipeCollection> objectset = new ObjectLinkedOpenHashSet<>(
-+                objectset = new ObjectLinkedOpenHashSet<>(
++                objectset = new ObjectOpenHashSet<>(
                      clientpacketlistener.searchTrees().recipes().search(s.toLowerCase(Locale.ROOT))
                  );
 -                list1.removeIf(p_302148_ -> !objectset.contains(p_302148_));
-             }
-         }
+-            }
+-        }
 -
 -        if (this.book.isFiltering(this.menu)) {
 -            list1.removeIf(p_100331_ -> !p_100331_.hasCraftable());
-+        boolean filtering = this.book.isFiltering(this.menu);
+-        }
+-
++            }
++        }
 +        int gridW = this.menu.getGridWidth();
 +        int gridH = this.menu.getGridHeight();
 +        List<RecipeCollection> list1 = new java.util.ArrayList<>(Math.min(list.size(), 256));
@@ -52,9 +91,17 @@
 +                continue;
 +            }
 +            list1.add(collection);
-         }
- 
++        }
++
++        this.cachedFilteredCollections = list1;
++        this.lastCollectionCategory = category;
++        this.lastCollectionFiltering = filtering;
++        this.lastCollectionSearch = s;
++        this.lastCollectionInventoryVersion = invVersion;
++        this.collectionsValid = true;
          this.recipeBookPage.updateCollections(list1, p_100383_);
+     }
+ 
 @@ -297,7 +_,7 @@
          }
  
@@ -64,3 +111,11 @@
          }
      }
  
+@@ -470,6 +_,7 @@
+     }
+ 
+     public void recipesUpdated() {
++        this.collectionsValid = false;
+         this.updateTabs();
+         if (this.isVisible()) {
+             this.updateCollections(false);

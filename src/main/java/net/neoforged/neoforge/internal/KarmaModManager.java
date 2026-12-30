@@ -5,6 +5,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -23,6 +25,11 @@ import org.slf4j.LoggerFactory;
 public final class KarmaModManager {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaModManager.class);
     private static final int ADMIN_PERMISSION_LEVEL = 4;
+    private static final ExecutorService ACTION_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "karma-mod-manager");
+        t.setDaemon(true);
+        return t;
+    });
 
     private KarmaModManager() {}
 
@@ -60,14 +67,19 @@ public final class KarmaModManager {
     }
 
     public static void broadcastSync(MinecraftServer server, String message) {
+        broadcastSync(server, message, null);
+    }
+
+    private static void broadcastSync(MinecraftServer server, String message, ServerPlayer openFor) {
         KarmaModManifest manifest = loadCurrent(server);
         String json = manifest.toJson();
+        String msg = message == null ? "" : message;
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             PacketDistributor.sendToPlayer(p, new KarmaModSyncPayload(
                     json,
                     isAdmin(p),
-                    false,
-                    message == null ? "" : message
+                    openFor != null && p.getUUID().equals(openFor.getUUID()),
+                    msg
             ));
         }
     }
@@ -209,6 +221,7 @@ public final class KarmaModManager {
                             status = "Недопустимое имя файла";
                             break;
                         }
+                        KarmaHotReload.unloadModLive(fileName);
                         backupAndDelete(modsDir, fileName);
                         manifest.removeByFile(fileName);
                         manifest.save(dir);
@@ -223,16 +236,13 @@ public final class KarmaModManager {
                     default -> status = "Неизвестное действие";
                 }
                 String finalStatus = status;
-                server.execute(() -> {
-                    broadcastSync(server, finalStatus);
-                    sendSync(player, true, finalStatus);
-                });
+                server.execute(() -> broadcastSync(server, finalStatus, player));
             } catch (Exception e) {
                 LOGGER.warn("Karma mod action {} failed: {}", action, e.toString());
                 String err = "Ошибка: " + e.getMessage();
                 server.execute(() -> sendSync(player, true, err));
             }
-        });
+        }, ACTION_EXECUTOR);
     }
 
     private static void backupAndDelete(Path modsDir, String fileName) throws Exception {

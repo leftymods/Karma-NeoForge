@@ -48,7 +48,16 @@ public final class KarmaRustRuntime {
             Path tmp = Files.createTempFile(nativeDir, "karma-rt-", ".tmp");
             try {
                 Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
-                Files.move(tmp, dll, StandardCopyOption.REPLACE_EXISTING);
+                long newSize = Files.size(tmp);
+                boolean needsReplace = !Files.isRegularFile(dll) || Files.size(dll) != newSize;
+                if (needsReplace) {
+                    try {
+                        Files.move(tmp, dll, StandardCopyOption.REPLACE_EXISTING);
+                    } catch (java.nio.file.AccessDeniedException moveEx) {
+                        if (!Files.isRegularFile(dll)) throw moveEx;
+                        LOGGER.warn("karma_rt_rust.dll is locked by another process; reusing existing file");
+                    }
+                }
             } finally {
                 Files.deleteIfExists(tmp);
             }
@@ -89,11 +98,11 @@ public final class KarmaRustRuntime {
         return extractedDll;
     }
 
-    private static final int RUST_SORT_THRESHOLD = 2048;
-    private static final int RUST_HASH_THRESHOLD = 256;
-    private static final int RUST_NIBBLE_THRESHOLD = 256;
-    private static final int RUST_FRUSTUM_THRESHOLD = 64;
-    private static final int RUST_DIST_THRESHOLD = 64;
+    private static final int RUST_SORT_THRESHOLD = 4096;
+    private static final int RUST_HASH_THRESHOLD = 4096;
+    private static final int RUST_NIBBLE_THRESHOLD = 4096;
+    private static final int RUST_FRUSTUM_THRESHOLD = 1024;
+    private static final int RUST_DIST_THRESHOLD = 2048;
 
     /** Fast FNV-1a 64-bit hash — executes inside Rust via zero-copy JNI when loaded for large inputs. */
     public static long hash64(byte[] data) {
@@ -111,11 +120,12 @@ public final class KarmaRustRuntime {
 
     /** Packs 4-bit chunk light values — executes inside Rust via zero-copy JNI when loaded for bulk layers. */
     public static int packNibbles(byte[] src, byte[] dst, int count) {
-        if (src == null || dst == null || count <= 0) return 0;
-        if (loaded && count >= RUST_NIBBLE_THRESHOLD) {
-            return nativePackNibbles(src, dst, count);
+        if (src == null || dst == null || count <= 0 || src == dst) return 0;
+        int pairs = Math.min(count / 2, Math.min(src.length / 2, dst.length));
+        if (pairs <= 0) return 0;
+        if (loaded && pairs * 2 >= RUST_NIBBLE_THRESHOLD) {
+            return nativePackNibbles(src, dst, pairs * 2);
         }
-        int pairs = count / 2;
         for (int i = 0; i < pairs; i++) {
             dst[i] = (byte) ((src[i * 2] & 0x0F) | ((src[i * 2 + 1] & 0x0F) << 4));
         }
@@ -123,16 +133,18 @@ public final class KarmaRustRuntime {
     }
 
     /**
-     * Batch AABB frustum culling — executes inside Rust via zero-copy JNI when loaded for batches >= 64.
+     * Batch AABB frustum culling — executes inside Rust via zero-copy JNI when loaded for batches >= 1024.
      * boxes: 6 floats per box (minX,minY,minZ,maxX,maxY,maxZ); planes: 24 floats (6x nx,ny,nz,d).
      */
     public static int frustumCullBatch(float[] boxes, float[] planes, byte[] out, int count) {
-        if (boxes == null || planes == null || out == null || count <= 0) return 0;
-        if (loaded && count >= RUST_FRUSTUM_THRESHOLD) {
-            return nativeFrustumCullBatch(boxes, planes, out, count);
+        if (boxes == null || planes == null || out == null || count <= 0 || planes.length < 24) return 0;
+        int n = Math.min(count, Math.min(boxes.length / 6, out.length));
+        if (n <= 0) return 0;
+        if (loaded && n >= RUST_FRUSTUM_THRESHOLD) {
+            return nativeFrustumCullBatch(boxes, planes, out, n);
         }
         int visible = 0;
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < n; i++) {
             int base = i * 6;
             float minX = boxes[base], minY = boxes[base + 1], minZ = boxes[base + 2];
             float maxX = boxes[base + 3], maxY = boxes[base + 4], maxZ = boxes[base + 5];
@@ -156,11 +168,12 @@ public final class KarmaRustRuntime {
 
     /** Unpacks 4-bit chunk light values — executes inside Rust via zero-copy JNI when loaded for bulk layers. */
     public static int unpackNibbles(byte[] src, byte[] dst, int pairs) {
-        if (src == null || dst == null || pairs <= 0) return 0;
-        if (loaded && pairs * 2 >= RUST_NIBBLE_THRESHOLD) {
-            return nativeUnpackNibbles(src, dst, pairs);
-        }
+        if (src == null || dst == null || pairs <= 0 || src == dst) return 0;
         int n = Math.min(pairs, Math.min(src.length, dst.length / 2));
+        if (n <= 0) return 0;
+        if (loaded && n * 2 >= RUST_NIBBLE_THRESHOLD) {
+            return nativeUnpackNibbles(src, dst, n);
+        }
         for (int i = 0; i < n; i++) {
             int b = src[i] & 0xFF;
             dst[i * 2] = (byte) (b & 0x0F);
@@ -191,13 +204,14 @@ public final class KarmaRustRuntime {
         java.util.Arrays.sort(data, 0, n);
     }
 
-    /** Batch squared distance calculation — executes in Rust zero-copy JNI when loaded for batches >= 64. */
+    /** Batch squared distance calculation — executes in Rust zero-copy JNI when loaded for batches >= 2048. */
     public static int batchDistanceSq(double[] coords, double[] out, int count, double ox, double oy, double oz) {
-        if (coords == null || out == null || count <= 0) return 0;
-        if (loaded && count >= RUST_DIST_THRESHOLD) {
-            return nativeBatchDistanceSq(coords, out, count, ox, oy, oz);
-        }
+        if (coords == null || out == null || count <= 0 || coords == out) return 0;
         int n = Math.min(count, Math.min(coords.length / 3, out.length));
+        if (n <= 0) return 0;
+        if (loaded && n >= RUST_DIST_THRESHOLD) {
+            return nativeBatchDistanceSq(coords, out, n, ox, oy, oz);
+        }
         for (int i = 0; i < n; i++) {
             int base = i * 3;
             double dx = coords[base] - ox;

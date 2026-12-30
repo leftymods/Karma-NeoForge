@@ -181,7 +181,7 @@ neoDev {
                 def hm = Integer.parseInt(project.property("karmaHeapMb").toString())
                 jvmArguments.addAll("-Xms512M", "-Xmx${hm}M")
             } else {
-                jvmArguments.addAll("-Xms4G", "-Xmx${karmaHeapGb}G", "-Xlog:gc:file=karma-gc.log:uptime,level,tags:filecount=2,filesize=2M")
+                jvmArguments.addAll("-Xms4G", "-Xmx${karmaHeapGb}G", "-XX:+ExplicitGCInvokesConcurrent", "-Xlog:gc:file=karma-gc.log:uptime,level,tags:filecount=2,filesize=2M")
             }
             if (project.hasProperty("karmaUsername")) {
                 programArguments.addAll("--username", project.property("karmaUsername").toString())
@@ -473,6 +473,12 @@ publishing {
 // Windows path (backslashes + spaces), which is not a valid URI and aborts mod construction.
 // Rewrite it to a proper file: URI right before the client run starts.
 tasks.named('runClient').configure {
+    if (project.hasProperty('karmaJavaVersion')) {
+        def ver = Integer.parseInt(project.property('karmaJavaVersion').toString())
+        javaLauncher = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(ver)
+        }
+    }
     def argsFile = layout.buildDirectory.file('neodev/clientRunVmArgs.txt').get().asFile
     def xmlFile = layout.buildDirectory.file('neodev/clientLog4j2.xml').get().asFile
     doFirst {

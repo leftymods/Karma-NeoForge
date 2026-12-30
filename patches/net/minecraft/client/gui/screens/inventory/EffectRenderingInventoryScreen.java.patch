@@ -1,6 +1,14 @@
 --- a/net/minecraft/client/gui/screens/inventory/EffectRenderingInventoryScreen.java
 +++ b/net/minecraft/client/gui/screens/inventory/EffectRenderingInventoryScreen.java
-@@ -47,12 +_,25 @@
+@@ -24,6 +_,7 @@
+ public abstract class EffectRenderingInventoryScreen<T extends AbstractContainerMenu> extends AbstractContainerScreen<T> {
+     private static final ResourceLocation EFFECT_BACKGROUND_LARGE_SPRITE = ResourceLocation.withDefaultNamespace("container/inventory/effect_background_large");
+     private static final ResourceLocation EFFECT_BACKGROUND_SMALL_SPRITE = ResourceLocation.withDefaultNamespace("container/inventory/effect_background_small");
++    private final List<MobEffectInstance> sortedEffects = new java.util.ArrayList<>();
+ 
+     public EffectRenderingInventoryScreen(T p_98701_, Inventory p_98702_, Component p_98703_) {
+         super(p_98701_, p_98702_, p_98703_);
+@@ -47,12 +_,29 @@
          Collection<MobEffectInstance> collection = this.minecraft.player.getActiveEffects();
          if (!collection.isEmpty() && j >= 32) {
              boolean flag = j >= 120;
@@ -15,11 +23,15 @@
  
 -            Iterable<MobEffectInstance> iterable = Ordering.natural().sortedCopy(collection);
 +
-+            List<MobEffectInstance> iterable = new java.util.ArrayList<>(collection.size());
++            List<MobEffectInstance> iterable = this.sortedEffects;
++            iterable.clear();
 +            for (MobEffectInstance mobeffectinstance : collection) {
 +                if (net.neoforged.neoforge.client.ClientHooks.shouldRenderEffect(mobeffectinstance)) {
 +                    iterable.add(mobeffectinstance);
 +                }
++            }
++            if (iterable.isEmpty()) {
++                return;
 +            }
 +            if (iterable.size() > 1) {
 +                java.util.Collections.sort(iterable);

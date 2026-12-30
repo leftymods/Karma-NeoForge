@@ -19,6 +19,9 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
     private boolean customJava;
     private boolean vulkan;
     private boolean ferrite;
+    private String zinkBadge;
+    private String cachedStatusLine = "";
+    private long lastStatusUpdateMs = 0L;
 
     public KarmaExperimentalSettingsScreen(Screen parent) {
         super(Component.literal("Karma — Экспериментальные настройки"));
@@ -56,14 +59,15 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
                         })
                 .bounds(cx - 140, cy - 18, 280, 20).build());
 
-        String zinkBadge;
-        if (!net.neoforged.neoforge.internal.KarmaVulkanBackend.isSystemVulkanAvailable()) {
-            zinkBadge = " §8[нет Vulkan]";
-        } else if (this.minecraft != null && this.minecraft.gameDirectory != null
-                && net.neoforged.neoforge.internal.KarmaVulkanBackend.isZinkRuntimeInstalled(this.minecraft.gameDirectory.toPath())) {
-            zinkBadge = " §7[Zink готов]";
-        } else {
-            zinkBadge = " §e[нет DLL]";
+        if (zinkBadge == null) {
+            if (!net.neoforged.neoforge.internal.KarmaVulkanBackend.isSystemVulkanAvailable()) {
+                zinkBadge = " §8[нет Vulkan]";
+            } else if (this.minecraft != null && this.minecraft.gameDirectory != null
+                    && net.neoforged.neoforge.internal.KarmaVulkanBackend.isZinkRuntimeInstalled(this.minecraft.gameDirectory.toPath())) {
+                zinkBadge = " §7[Zink готов]";
+            } else {
+                zinkBadge = " §e[нет DLL]";
+            }
         }
 
         addRenderableWidget(Button.builder(
@@ -104,15 +108,22 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
         } else if (net.neoforged.neoforge.client.KarmaClientDefaults.wasZinkInstalledThisRun()) {
             g.drawCenteredString(this.font, "§aVulkan (Zink) установлен — перезапустите игру для активации.", cx, cy - 62, 0xFFFFFF);
         } else {
-            String backend = net.neoforged.neoforge.internal.KarmaVulkanBackend.activeStatusLabel();
-            String rust = net.neoforged.neoforge.internal.KarmaRustRuntime.isLoaded() ? "§aRust" : "§7Java";
-            String mem = net.neoforged.neoforge.internal.KarmaMemoryOptimizer.statusSummary();
-            g.drawCenteredString(this.font, "§7" + backend + " | " + rust + " §7| " + mem, cx, cy - 62, 0xCCCCCC);
+            long now = System.currentTimeMillis();
+            if (now - lastStatusUpdateMs > 500L) {
+                lastStatusUpdateMs = now;
+                String backend = net.neoforged.neoforge.internal.KarmaVulkanBackend.activeStatusLabel();
+                String rust = net.neoforged.neoforge.internal.KarmaRustRuntime.isLoaded() ? "§aRust" : "§7Java";
+                String mem = net.neoforged.neoforge.internal.KarmaMemoryOptimizer.statusSummary();
+                cachedStatusLine = "§7" + backend + " | " + rust + " §7| " + mem;
+            }
+            g.drawCenteredString(this.font, cachedStatusLine, cx, cy - 62, 0xCCCCCC);
         }
     }
 
     @Override
     public void onClose() {
-        this.minecraft.setScreen(parent);
+        if (this.minecraft != null) {
+            this.minecraft.setScreen(parent);
+        }
     }
 }

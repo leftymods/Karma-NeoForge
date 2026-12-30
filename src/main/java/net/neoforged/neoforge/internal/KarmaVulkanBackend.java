@@ -18,7 +18,7 @@ public final class KarmaVulkanBackend {
     public static final String ZINK_DIR_NAME = "karma-vulkan";
     private static volatile boolean configured = false;
     private static volatile boolean zinkActive = false;
-    private static volatile String activeRenderer = "OpenGL";
+    private static volatile Path activeGameDir;
 
     private KarmaVulkanBackend() {}
 
@@ -50,9 +50,9 @@ public final class KarmaVulkanBackend {
     public static synchronized boolean configureBeforeGl(Path gameDir) {
         if (configured) return zinkActive;
         configured = true;
+        activeGameDir = gameDir;
         KarmaBetaConfig.loadClientIfNeeded(gameDir);
         if (!KarmaBetaConfig.isVulkanEnabled()) {
-            activeRenderer = "OpenGL";
             return false;
         }
         if (!isWindows()) {
@@ -63,7 +63,8 @@ public final class KarmaVulkanBackend {
             LOGGER.warn("KarmaVulkanBackend: vulkan-1.dll not found, falling back to OpenGL");
             return false;
         }
-        // Ensure process-level env vars are set if Rust helper is available (lazy descriptors cut Vulkan heap OOMs).
+        // Initialize Rust helper before setting process-level env vars (lazy descriptors cut Vulkan heap OOMs).
+        KarmaRustRuntime.initialize(gameDir);
         KarmaRustRuntime.setEnvIfLoaded("GALLIUM_DRIVER", "zink");
         KarmaRustRuntime.setEnvIfLoaded("ZINK_DESCRIPTORS", "lazy");
         KarmaRustRuntime.setEnvIfLoaded("ZINK_HANG_ABORT", "0");
@@ -72,13 +73,17 @@ public final class KarmaVulkanBackend {
             LOGGER.warn("KarmaVulkanBackend: Zink runtime not found in {}, falling back to OpenGL", zinkDir(gameDir));
             return false;
         }
-        Path opengl32 = zinkDir(gameDir).resolve("opengl32.dll").toAbsolutePath().normalize();
         String customLib = System.getProperty("org.lwjgl.opengl.libname");
+        Path opengl32 = null;
         if (customLib != null && !customLib.isBlank()) {
             opengl32 = Path.of(customLib).toAbsolutePath().normalize();
+        } else if (isZinkRuntimeInstalled(gameDir)) {
+            opengl32 = zinkDir(gameDir).resolve("opengl32.dll").toAbsolutePath().normalize();
+            // Tell LWJGL to bind Mesa3D's opengl32.dll instead of System32's native OpenGL driver.
+            System.setProperty("org.lwjgl.opengl.libname", opengl32.toString());
+        } else if (!preloaded) {
+            return false;
         }
-        // Tell LWJGL to bind Mesa3D's opengl32.dll instead of System32's native OpenGL driver.
-        System.setProperty("org.lwjgl.opengl.libname", opengl32.toString());
         System.setProperty("karma.vulkan.zink", "true");
         try {
             Path lock = zinkDir(gameDir).resolve("launch.lock");
@@ -88,26 +93,24 @@ public final class KarmaVulkanBackend {
             Files.createDirectories(lock.getParent());
             Files.writeString(lock, Long.toString(System.currentTimeMillis()));
         } catch (Exception ignored) {}
-        zinkActive = true;
-        activeRenderer = "Vulkan/Zink";
-        LOGGER.info("KarmaVulkanBackend: configured OpenGL->Vulkan (Zink) via {} (preloaded={})", opengl32, preloaded);
+        LOGGER.info("KarmaVulkanBackend: configured OpenGL->Vulkan (Zink) via {} (preloaded={})",
+                opengl32 != null ? opengl32 : "<preloaded>", preloaded);
         return true;
     }
 
     /** Called after GL capabilities are created to confirm the actual renderer string. */
     public static void reportGlRenderer(String glRenderer) {
         if (glRenderer == null || glRenderer.isBlank()) return;
+        Path dir = activeGameDir != null ? activeGameDir : Path.of("").toAbsolutePath().normalize();
         try {
-            Files.deleteIfExists(zinkDir(Path.of("").toAbsolutePath().normalize()).resolve("launch.lock"));
+            Files.deleteIfExists(zinkDir(dir).resolve("launch.lock"));
         } catch (Exception ignored) {}
         String lower = glRenderer.toLowerCase(Locale.ROOT);
         if (lower.contains("zink")) {
             zinkActive = true;
-            activeRenderer = "Vulkan/Zink";
             LOGGER.info("KarmaVulkanBackend: ACTIVE OpenGL-on-Vulkan renderer: {}", glRenderer);
         } else {
             zinkActive = false;
-            activeRenderer = "OpenGL";
             LOGGER.info("KarmaVulkanBackend: running native OpenGL renderer: {}", glRenderer);
         }
     }

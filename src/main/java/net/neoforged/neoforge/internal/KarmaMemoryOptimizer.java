@@ -3,6 +3,7 @@ package net.neoforged.neoforge.internal;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -17,8 +18,11 @@ import org.slf4j.LoggerFactory;
 public final class KarmaMemoryOptimizer {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaMemoryOptimizer.class);
     private static final int MAX_CACHE_ENTRIES = 600_000;
+    private static final int MAX_SHAPE_CACHE_ENTRIES = 64_000;
     private static volatile ConcurrentHashMap<VertexKey, int[]> VERTEX_CACHE = new ConcurrentHashMap<>(16_384);
-    private static final ConcurrentHashMap<List<AABB>, VoxelShape> SHAPE_CACHE = new ConcurrentHashMap<>(4_096);
+    private static volatile AtomicInteger VERTEX_SIZE = new AtomicInteger();
+    private static volatile ConcurrentHashMap<List<AABB>, VoxelShape> SHAPE_CACHE = new ConcurrentHashMap<>(4_096);
+    private static volatile AtomicInteger SHAPE_SIZE = new AtomicInteger();
     private static final AtomicLong DEDUP_HITS = new AtomicLong();
     private static final AtomicLong SHAPE_HITS = new AtomicLong();
     private static final AtomicLong SAVED_BYTES = new AtomicLong();
@@ -34,6 +38,10 @@ public final class KarmaMemoryOptimizer {
             return data;
         }
         ConcurrentHashMap<VertexKey, int[]> cache = VERTEX_CACHE;
+        AtomicInteger size = VERTEX_SIZE;
+        if (size.get() >= MAX_CACHE_ENTRIES) {
+            return data;
+        }
         VertexKey key = new VertexKey(data);
         int[] existing = cache.get(key);
         if (existing != null) {
@@ -41,11 +49,13 @@ public final class KarmaMemoryOptimizer {
             SAVED_BYTES.addAndGet((long) data.length * 4L + 16L);
             return existing;
         }
-        if (cache.size() >= MAX_CACHE_ENTRIES) {
+        if (size.incrementAndGet() > MAX_CACHE_ENTRIES) {
+            size.decrementAndGet();
             return data;
         }
         int[] raced = cache.putIfAbsent(key, data);
         if (raced != null) {
+            size.decrementAndGet();
             DEDUP_HITS.incrementAndGet();
             SAVED_BYTES.addAndGet((long) data.length * 4L + 16L);
             return raced;
@@ -61,20 +71,27 @@ public final class KarmaMemoryOptimizer {
         if (shape == null || shape.isEmpty() || !KarmaBetaConfig.isFerriteModeEnabled()) {
             return shape;
         }
+        ConcurrentHashMap<List<AABB>, VoxelShape> cache = SHAPE_CACHE;
+        AtomicInteger size = SHAPE_SIZE;
+        if (size.get() >= MAX_SHAPE_CACHE_ENTRIES) {
+            return shape;
+        }
         List<AABB> boxes = shape.toAabbs();
         if (boxes.isEmpty() || boxes.size() > 64) {
             return shape;
         }
-        VoxelShape existing = SHAPE_CACHE.get(boxes);
+        VoxelShape existing = cache.get(boxes);
         if (existing != null) {
             SHAPE_HITS.incrementAndGet();
             return existing;
         }
-        if (SHAPE_CACHE.size() >= 64_000) {
+        if (size.incrementAndGet() > MAX_SHAPE_CACHE_ENTRIES) {
+            size.decrementAndGet();
             return shape;
         }
-        VoxelShape raced = SHAPE_CACHE.putIfAbsent(boxes, shape);
+        VoxelShape raced = cache.putIfAbsent(boxes, shape);
         if (raced != null) {
+            size.decrementAndGet();
             SHAPE_HITS.incrementAndGet();
             return raced;
         }
@@ -87,7 +104,19 @@ public final class KarmaMemoryOptimizer {
         int entries = old.size();
         if (entries > 0) {
             VERTEX_CACHE = new ConcurrentHashMap<>(16_384);
+            VERTEX_SIZE = new AtomicInteger();
             LOGGER.info("KarmaMemoryOptimizer: dropped {} cached vertex keys ({})", entries, statusSummary());
+        }
+    }
+
+    /** Clears the VoxelShape deduplication cache explicitly (not called during model reload). */
+    public static void clearShapeCache() {
+        ConcurrentHashMap<List<AABB>, VoxelShape> old = SHAPE_CACHE;
+        int entries = old.size();
+        if (entries > 0) {
+            SHAPE_CACHE = new ConcurrentHashMap<>(4_096);
+            SHAPE_SIZE = new AtomicInteger();
+            LOGGER.info("KarmaMemoryOptimizer: dropped {} cached voxel shapes", entries);
         }
     }
 

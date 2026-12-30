@@ -80,7 +80,7 @@
      }
  
      private void onResize(long p_85428_, int p_85429_, int p_85430_) {
-@@ -285,6 +_,16 @@
+@@ -285,6 +_,15 @@
  
      public void updateDisplay() {
          RenderSystem.flipFrame(this.window);
@@ -89,7 +89,6 @@
 +            if (now - this.lastResizeEventNanos >= 80_000_000L || now - this.lastAppliedResizeNanos >= 160_000_000L) {
 +                this.pendingZinkResize = false;
 +                this.lastAppliedResizeNanos = now;
-+                org.lwjgl.opengl.GL11.glFinish();
 +                GlStateManager.invalidateViewportAndScissor();
 +                this.eventHandler.resizeDisplay();
 +            }
@@ -97,15 +96,12 @@
          if (this.fullscreen != this.actuallyFullscreen) {
              this.actuallyFullscreen = this.fullscreen;
              this.updateFullscreen(this.vsync);
-@@ -364,7 +_,12 @@
+@@ -364,7 +_,9 @@
          RenderSystem.assertOnRenderThread();
  
          try {
 +            this.pendingZinkResize = false;
              this.setMode();
-+            if (net.neoforged.neoforge.internal.KarmaVulkanBackend.isZinkActive()) {
-+                org.lwjgl.opengl.GL11.glFinish();
-+            }
 +            GlStateManager.invalidateViewportAndScissor();
              this.eventHandler.resizeDisplay();
              this.updateVsync(p_85432_);

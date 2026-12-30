@@ -1,0 +1,98 @@
+--- a/net/minecraft/client/gui/screens/recipebook/RecipeButton.java
++++ b/net/minecraft/client/gui/screens/recipebook/RecipeButton.java
+@@ -32,6 +_,8 @@
+     private RecipeBookMenu<?, ?> menu;
+     private RecipeBook book;
+     private RecipeCollection collection;
++    private List<RecipeHolder<?>> cachedOrderedRecipes = List.of();
++    private boolean cachedHasMultipleRecipes;
+     private float time;
+     private float animationTime;
+     private int currentIndex;
+@@ -45,6 +_,8 @@
+         this.menu = (RecipeBookMenu<?, ?>)p_100481_.getMinecraft().player.containerMenu;
+         this.book = p_100481_.getRecipeBook();
+         List<RecipeHolder<?>> list = p_100480_.getRecipes(this.book.isFiltering(this.menu));
++        this.cachedHasMultipleRecipes = list.size() > 1;
++        this.cachedOrderedRecipes = this.computeOrderedRecipes();
+ 
+         for (RecipeHolder<?> recipeholder : list) {
+             if (this.book.willHighlight(recipeholder)) {
+@@ -67,12 +_,12 @@
+ 
+         ResourceLocation resourcelocation;
+         if (this.collection.hasCraftable()) {
+-            if (this.collection.getRecipes(this.book.isFiltering(this.menu)).size() > 1) {
++            if (this.cachedHasMultipleRecipes) {
+                 resourcelocation = SLOT_MANY_CRAFTABLE_SPRITE;
+             } else {
+                 resourcelocation = SLOT_CRAFTABLE_SPRITE;
+             }
+-        } else if (this.collection.getRecipes(this.book.isFiltering(this.menu)).size() > 1) {
++        } else if (this.cachedHasMultipleRecipes) {
+             resourcelocation = SLOT_MANY_UNCRAFTABLE_SPRITE;
+         } else {
+             resourcelocation = SLOT_UNCRAFTABLE_SPRITE;
+@@ -89,11 +_,11 @@
+         }
+ 
+         p_281385_.blitSprite(resourcelocation, this.getX(), this.getY(), this.width, this.height);
+-        List<RecipeHolder<?>> list = this.getOrderedRecipes();
++        List<RecipeHolder<?>> list = this.cachedOrderedRecipes;
+         this.currentIndex = Mth.floor(this.time / 30.0F) % list.size();
+         ItemStack itemstack = list.get(this.currentIndex).value().getResultItem(this.collection.registryAccess());
+         int i = 4;
+-        if (this.collection.hasSingleResultItem() && this.getOrderedRecipes().size() > 1) {
++        if (this.collection.hasSingleResultItem() && list.size() > 1) {
+             p_281385_.renderItem(itemstack, this.getX() + i + 1, this.getY() + i + 1, 0, 10);
+             i--;
+         }
+@@ -104,7 +_,7 @@
+         }
+     }
+ 
+-    private List<RecipeHolder<?>> getOrderedRecipes() {
++    private List<RecipeHolder<?>> computeOrderedRecipes() {
+         List<RecipeHolder<?>> list = this.collection.getDisplayRecipes(true);
+         if (!this.book.isFiltering(this.menu)) {
+             list.addAll(this.collection.getDisplayRecipes(false));
+@@ -113,19 +_,22 @@
+         return list;
+     }
+ 
++    private List<RecipeHolder<?>> getOrderedRecipes() {
++        return this.cachedOrderedRecipes;
++    }
++
+     public boolean isOnlyOption() {
+-        return this.getOrderedRecipes().size() == 1;
++        return this.cachedOrderedRecipes.size() == 1;
+     }
+ 
+     public RecipeHolder<?> getRecipe() {
+-        List<RecipeHolder<?>> list = this.getOrderedRecipes();
+-        return list.get(this.currentIndex);
++        return this.cachedOrderedRecipes.get(this.currentIndex);
+     }
+ 
+     public List<Component> getTooltipText() {
+-        ItemStack itemstack = this.getOrderedRecipes().get(this.currentIndex).value().getResultItem(this.collection.registryAccess());
++        ItemStack itemstack = this.cachedOrderedRecipes.get(this.currentIndex).value().getResultItem(this.collection.registryAccess());
+         List<Component> list = Lists.newArrayList(Screen.getTooltipFromItem(Minecraft.getInstance(), itemstack));
+-        if (this.collection.getRecipes(this.book.isFiltering(this.menu)).size() > 1) {
++        if (this.cachedHasMultipleRecipes) {
+             list.add(MORE_RECIPES_TOOLTIP);
+         }
+ 
+@@ -134,9 +_,9 @@
+ 
+     @Override
+     public void updateWidgetNarration(NarrationElementOutput p_170060_) {
+-        ItemStack itemstack = this.getOrderedRecipes().get(this.currentIndex).value().getResultItem(this.collection.registryAccess());
++        ItemStack itemstack = this.cachedOrderedRecipes.get(this.currentIndex).value().getResultItem(this.collection.registryAccess());
+         p_170060_.add(NarratedElementType.TITLE, Component.translatable("narration.recipe", itemstack.getHoverName()));
+-        if (this.collection.getRecipes(this.book.isFiltering(this.menu)).size() > 1) {
++        if (this.cachedHasMultipleRecipes) {
+             p_170060_.add(
+                 NarratedElementType.USAGE, Component.translatable("narration.button.usage.hovered"), Component.translatable("narration.recipe.usage.more")
+             );

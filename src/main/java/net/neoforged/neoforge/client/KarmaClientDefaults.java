@@ -1,5 +1,7 @@
 package net.neoforged.neoforge.client;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -61,6 +63,11 @@ public final class KarmaClientDefaults {
     };
     private static final String ED_REL = "net/neoforged/fancymodloader/earlydisplay/4.0.45-karma/earlydisplay-4.0.45-karma.jar";
     private static final String ED_COORD = "net.neoforged.fancymodloader:earlydisplay:4.0.45-karma";
+    private static final Gson PRETTY_GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(Duration.ofSeconds(15))
+            .build();
 
     private KarmaClientDefaults() {}
 
@@ -100,10 +107,6 @@ public final class KarmaClientDefaults {
         ensureZinkRuntime(gameDir, version);
     }
 
-    /**
-     * Downloads and extracts Mesa3D Zink (opengl32.dll + libgallium_wgl.dll) into <gameDir>/karma-vulkan/
-     * when Vulkan is enabled and the runtime is missing. Takes effect on the next launch.
-     */
     /**
      * One-time fix for heavy inventory-open lag in modded 1.21.1: disables full-screen GUI blur
      * (menuBackgroundBlurriness >= 1 triggers a multi-pass shader every frame an inventory is open)
@@ -171,16 +174,12 @@ public final class KarmaClientDefaults {
         try {
             Files.createDirectories(gameDir);
             tmp = Files.createTempFile(gameDir, "karma-zink-dl-", ".zip");
-            HttpClient client = HttpClient.newBuilder()
-                    .followRedirects(HttpClient.Redirect.NORMAL)
-                    .connectTimeout(Duration.ofSeconds(15))
-                    .build();
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(120))
                     .header("User-Agent", "Karma-NeoForge/" + (version == null ? "dev" : version))
                     .GET()
                     .build();
-            HttpResponse<Path> resp = client.send(req, HttpResponse.BodyHandlers.ofFile(tmp));
+            HttpResponse<Path> resp = HTTP_CLIENT.send(req, HttpResponse.BodyHandlers.ofFile(tmp));
             if (resp.statusCode() == 200 && Files.size(tmp) > 5_000_000L) {
                 return tmp;
             }
@@ -208,7 +207,9 @@ public final class KarmaClientDefaults {
         var entries = zip.entries();
         while (entries.hasMoreElements()) {
             ZipEntry e = entries.nextElement();
-            if (!e.isDirectory() && e.getName().replace('\\', '/').endsWith("/" + fileName) || e.getName().equalsIgnoreCase(fileName)) {
+            if (e.isDirectory()) continue;
+            String name = e.getName().replace('\\', '/');
+            if (name.endsWith("/" + fileName) || name.equalsIgnoreCase(fileName)) {
                 found = e;
                 break;
             }
@@ -242,17 +243,19 @@ public final class KarmaClientDefaults {
             if (Files.exists(marker)) return;
 
             if (patchJson != null) {
-                Path instanceRoot = patchJson.toAbsolutePath().normalize().getParent().getParent();
-                Path cfg = instanceRoot.resolve("instance.cfg");
-                if (Files.isRegularFile(cfg)) {
-                    String text = Files.readString(cfg, StandardCharsets.UTF_8);
-                    String updated = stripLegacyFlags(text);
-                    if (!updated.equals(text)) {
-                        Files.writeString(cfg, updated, StandardCharsets.UTF_8);
-                        LOGGER.info("Restored standard JVM GC defaults in {} (takes effect next launch)", cfg.getFileName());
+                Path instanceRoot = resolveInstanceRoot(patchJson);
+                if (instanceRoot != null) {
+                    Path cfg = instanceRoot.resolve("instance.cfg");
+                    if (Files.isRegularFile(cfg)) {
+                        String text = Files.readString(cfg, StandardCharsets.UTF_8);
+                        String updated = stripLegacyFlags(text);
+                        if (!updated.equals(text)) {
+                            Files.writeString(cfg, updated, StandardCharsets.UTF_8);
+                            LOGGER.info("Restored standard JVM GC defaults in {} (takes effect next launch)", cfg.getFileName());
+                        }
+                        Files.writeString(marker, "cleaned-prism\n", StandardCharsets.UTF_8);
+                        return;
                     }
-                    Files.writeString(marker, "cleaned-prism\n", StandardCharsets.UTF_8);
-                    return;
                 }
             }
 
@@ -260,13 +263,15 @@ public final class KarmaClientDefaults {
             Path versionsDir = gameDir.resolve("versions");
             if (Files.isDirectory(versionsDir) && version != null && !version.isBlank()) {
                 try (var stream = Files.list(versionsDir)) {
+                    boolean matchedExact = false;
                     for (Path verDir : stream.toList()) {
                         String dirName = verDir.getFileName().toString();
-                        if (!dirName.contains(version) && !dirName.toLowerCase(java.util.Locale.ROOT).contains("neoforge")) {
+                        if (!dirName.contains(version)) {
                             continue;
                         }
                         Path jsonFile = verDir.resolve(dirName + ".json");
                         if (!Files.isRegularFile(jsonFile)) continue;
+                        matchedExact = true;
                         String raw = Files.readString(jsonFile, StandardCharsets.UTF_8);
                         JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
                         if (!root.has("arguments") || !root.get("arguments").isJsonObject()) continue;
@@ -287,15 +292,16 @@ public final class KarmaClientDefaults {
                             root.add("arguments", args);
                             Path tmp = Files.createTempFile(verDir, "karma-ver-", ".tmp");
                             try {
-                                Files.writeString(tmp, root.toString(), StandardCharsets.UTF_8);
+                                Files.writeString(tmp, PRETTY_GSON.toJson(root), StandardCharsets.UTF_8);
                                 Files.move(tmp, jsonFile, StandardCopyOption.REPLACE_EXISTING);
                             } finally {
                                 Files.deleteIfExists(tmp);
                             }
                             LOGGER.info("Restored standard JVM GC defaults in {} (takes effect next launch)", jsonFile.getFileName());
                         }
+                    }
+                    if (matchedExact) {
                         Files.writeString(marker, "cleaned-launcher\n", StandardCharsets.UTF_8);
-                        return;
                     }
                 }
             }
@@ -311,18 +317,41 @@ public final class KarmaClientDefaults {
         return false;
     }
 
+    private static Path resolveInstanceRoot(Path patchJson) {
+        Path norm = patchJson.toAbsolutePath().normalize();
+        Path parent = norm.getParent();
+        return parent != null ? parent.getParent() : null;
+    }
+
     private static String stripLegacyFlags(String text) {
-        String updated = text;
-        for (String flag : LEGACY_G1_FLAGS) {
-            updated = updated.replace(" " + flag, "").replace(flag + " ", "").replace(flag, "");
+        String newline = text.contains("\r\n") ? "\r\n" : "\n";
+        String[] lines = text.split("\\r?\\n", -1);
+        StringBuilder out = new StringBuilder(text.length());
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (line.startsWith("JvmArgs=")) {
+                String value = line.substring("JvmArgs=".length());
+                String[] tokens = value.trim().isEmpty() ? new String[0] : value.trim().split("\\s+");
+                StringBuilder kept = new StringBuilder();
+                for (String token : tokens) {
+                    if (!isLegacyG1Flag(token)) {
+                        if (kept.length() > 0) kept.append(' ');
+                        kept.append(token);
+                    }
+                }
+                line = "JvmArgs=" + kept;
+            }
+            if (i > 0) out.append(newline);
+            out.append(line);
         }
-        return updated.replaceAll("(?m)^(JvmArgs=)\\s+", "$1").replaceAll("(?m)^(JvmArgs=.*)  +", "$1 ");
+        return out.toString();
     }
 
     private static void ensureEarlyDisplayForPrism(Path patchJson, String version) {
         try {
             if (!Files.isRegularFile(patchJson)) return;
-            Path instanceRoot = patchJson.toAbsolutePath().normalize().getParent().getParent();
+            Path instanceRoot = resolveInstanceRoot(patchJson);
+            if (instanceRoot == null) return;
             Path customLibs = instanceRoot.resolve("custom-libraries");
             Path edTarget = customLibs.resolve(ED_REL);
             Path installer = customLibs.resolve("net/neoforged/neoforge").resolve(version).resolve("neoforge-" + version + "-installer.jar");
@@ -406,16 +435,12 @@ public final class KarmaClientDefaults {
             Files.createDirectories(target.getParent());
             Path tmp = Files.createTempFile(target.getParent(), "karma-ed-dl-", ".tmp");
             try {
-                HttpClient client = HttpClient.newBuilder()
-                        .followRedirects(HttpClient.Redirect.NORMAL)
-                        .connectTimeout(Duration.ofSeconds(15))
-                        .build();
                 HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                         .timeout(Duration.ofSeconds(45))
                         .header("User-Agent", "Karma-NeoForge/" + version)
                         .GET()
                         .build();
-                HttpResponse<Path> resp = client.send(req, HttpResponse.BodyHandlers.ofFile(tmp));
+                HttpResponse<Path> resp = HTTP_CLIENT.send(req, HttpResponse.BodyHandlers.ofFile(tmp));
                 if (resp.statusCode() == 200 && Files.size(tmp) > 100_000) {
                     Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
                     LOGGER.info("Downloaded {} from GitHub ({} bytes)", ED_REL, Files.size(target));

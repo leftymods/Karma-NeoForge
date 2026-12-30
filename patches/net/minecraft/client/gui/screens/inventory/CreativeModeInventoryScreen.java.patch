@@ -1,11 +1,14 @@
 --- a/net/minecraft/client/gui/screens/inventory/CreativeModeInventoryScreen.java
 +++ b/net/minecraft/client/gui/screens/inventory/CreativeModeInventoryScreen.java
-@@ -112,6 +_,8 @@
+@@ -112,6 +_,11 @@
      private boolean hasClickedOutside;
      private final Set<TagKey<Item>> visibleTags = new HashSet<>();
      private final boolean displayOperatorCreativeTab;
 +    private final List<net.neoforged.neoforge.client.gui.CreativeTabsScreenPage> pages = new java.util.ArrayList<>();
 +    private net.neoforged.neoforge.client.gui.CreativeTabsScreenPage currentPage = new net.neoforged.neoforge.client.gui.CreativeTabsScreenPage(new java.util.ArrayList<>());
++    private int cachedPageIndex = -1;
++    private int cachedPageCount = -1;
++    private Component cachedPageLabel = CommonComponents.EMPTY;
  
      public CreativeModeInventoryScreen(LocalPlayer p_346290_, FeatureFlagSet p_260074_, boolean p_259569_) {
          super(new CreativeModeInventoryScreen.ItemPickerMenu(p_346290_), p_346290_.getInventory(), CommonComponents.EMPTY);
@@ -160,7 +163,7 @@
  
              this.refreshSearchResults();
          } else {
-@@ -665,18 +_,27 @@
+@@ -665,18 +_,33 @@
      public void render(GuiGraphics p_283000_, int p_281317_, int p_282770_, float p_281295_) {
          super.render(p_283000_, p_281317_, p_282770_, p_281295_);
  
@@ -176,11 +179,17 @@
              p_283000_.renderTooltip(this.font, TRASH_SLOT_TOOLTIP, p_281317_, p_282770_);
          }
  
-+        if (this.pages.size() != 1) {
-+            Component page = Component.literal(String.format("%d / %d", this.pages.indexOf(this.currentPage) + 1, this.pages.size()));
++        if (this.pages.size() > 1) {
++            int pageIdx = this.pages.indexOf(this.currentPage) + 1;
++            int pageCount = this.pages.size();
++            if (pageIdx != this.cachedPageIndex || pageCount != this.cachedPageCount) {
++                this.cachedPageIndex = pageIdx;
++                this.cachedPageCount = pageCount;
++                this.cachedPageLabel = Component.literal(pageIdx + " / " + pageCount);
++            }
 +            p_283000_.pose().pushPose();
 +            p_283000_.pose().translate(0F, 0F, 300F);
-+            p_283000_.drawString(font, page.getVisualOrderText(), leftPos + (imageWidth / 2) - (font.width(page) / 2), topPos - 44, -1);
++            p_283000_.drawString(font, this.cachedPageLabel.getVisualOrderText(), leftPos + (imageWidth / 2) - (font.width(this.cachedPageLabel) / 2), topPos - 44, -1);
 +            p_283000_.pose().popPose();
 +        }
 +
