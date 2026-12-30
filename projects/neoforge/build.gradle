@@ -199,6 +199,7 @@ neoDev {
                     def oldPath = System.getenv("PATH") ?: ""
                     environment("PATH", karmaZinkDll.parentFile.absolutePath + File.pathSeparator + oldPath)
                     environment("GALLIUM_DRIVER", "zink")
+                    environment("ZINK_DESCRIPTORS", "lazy")
                     environment("ZINK_HANG_ABORT", "0")
                     systemProperty("org.lwjgl.opengl.libname", karmaZinkDll.absolutePath)
                     systemProperty("karma.vulkan.zink", "true")

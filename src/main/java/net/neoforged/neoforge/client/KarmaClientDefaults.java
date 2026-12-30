@@ -44,6 +44,7 @@ public final class KarmaClientDefaults {
     private static final AtomicBoolean APPLIED = new AtomicBoolean(false);
     private static volatile boolean zinkInstalledThisRun = false;
     private static final String MARKER = ".karma-perf-defaults-v1";
+    private static final String INV_PERF_MARKER = ".karma-inv-perf-v1";
     private static final String GC_CLEANUP_MARKER = ".karma-gc-cleanup-v3";
     private static final String[] LEGACY_G1_FLAGS = {
         "-XX:G1HeapRegionSize=16M",
@@ -91,6 +92,7 @@ public final class KarmaClientDefaults {
         } catch (IOException e) {
             LOGGER.warn("Could not apply Karma performance defaults: {}", e.getMessage());
         }
+        applyInventoryPerfOnce(gameDir);
         if (patchJson != null && version != null && !version.isBlank()) {
             ensureEarlyDisplayForPrism(patchJson, version);
         }
@@ -102,6 +104,32 @@ public final class KarmaClientDefaults {
      * Downloads and extracts Mesa3D Zink (opengl32.dll + libgallium_wgl.dll) into <gameDir>/karma-vulkan/
      * when Vulkan is enabled and the runtime is missing. Takes effect on the next launch.
      */
+    /**
+     * One-time fix for heavy inventory-open lag in modded 1.21.1: disables full-screen GUI blur
+     * (menuBackgroundBlurriness >= 1 triggers a multi-pass shader every frame an inventory is open)
+     * and sets JEI tooltipSearchMode to REQUIRE_PREFIX to prevent typing/hover stalls.
+     */
+    private static void applyInventoryPerfOnce(Path gameDir) {
+        try {
+            Path marker = gameDir.resolve(INV_PERF_MARKER);
+            if (Files.exists(marker)) return;
+            Path options = gameDir.resolve("options.txt");
+            if (Files.isRegularFile(options)) {
+                String text = Files.readString(options, StandardCharsets.UTF_8);
+                String updated = text.replaceAll("(?m)^menuBackgroundBlurriness:[1-9][0-9]*$", "menuBackgroundBlurriness:0");
+                if (!updated.equals(text)) {
+                    Files.writeString(options, updated, StandardCharsets.UTF_8);
+                    LOGGER.info("Disabled menuBackgroundBlurriness in options.txt to fix inventory-open lag");
+                }
+            }
+            replaceOnce(gameDir.resolve("config/jei/client/jei-client.ini"), "tooltipSearchMode = ENABLED", "tooltipSearchMode = REQUIRE_PREFIX");
+            Files.createDirectories(gameDir);
+            Files.writeString(marker, "applied\n", StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            LOGGER.warn("Could not apply inventory-open lag defaults: {}", e.getMessage());
+        }
+    }
+
     private static void ensureZinkRuntime(Path gameDir, String version) {
         try {
             if (!KarmaVulkanBackend.isWindows() || !KarmaVulkanBackend.isSystemVulkanAvailable()) return;

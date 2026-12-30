@@ -9,6 +9,52 @@
              this.tabButtons.add(new RecipeBookTabButton(recipebookcategories));
          }
  
+@@ -192,23 +_,36 @@
+ 
+     private void updateCollections(boolean p_100383_) {
+         List<RecipeCollection> list = this.book.getCollection(this.selectedTab.getCategory());
+-        list.forEach(p_302149_ -> p_302149_.canCraft(this.stackedContents, this.menu.getGridWidth(), this.menu.getGridHeight(), this.book));
+-        List<RecipeCollection> list1 = Lists.newArrayList(list);
+-        list1.removeIf(p_100368_ -> !p_100368_.hasKnownRecipes());
+-        list1.removeIf(p_100360_ -> !p_100360_.hasFitting());
+         String s = this.searchBox.getValue();
++        ObjectSet<RecipeCollection> objectset = null;
+         if (!s.isEmpty()) {
+             ClientPacketListener clientpacketlistener = this.minecraft.getConnection();
+             if (clientpacketlistener != null) {
+-                ObjectSet<RecipeCollection> objectset = new ObjectLinkedOpenHashSet<>(
++                objectset = new ObjectLinkedOpenHashSet<>(
+                     clientpacketlistener.searchTrees().recipes().search(s.toLowerCase(Locale.ROOT))
+                 );
+-                list1.removeIf(p_302148_ -> !objectset.contains(p_302148_));
+             }
+         }
+-
+-        if (this.book.isFiltering(this.menu)) {
+-            list1.removeIf(p_100331_ -> !p_100331_.hasCraftable());
++        boolean filtering = this.book.isFiltering(this.menu);
++        int gridW = this.menu.getGridWidth();
++        int gridH = this.menu.getGridHeight();
++        List<RecipeCollection> list1 = new java.util.ArrayList<>(Math.min(list.size(), 256));
++        for (int i = 0, n = list.size(); i < n; i++) {
++            RecipeCollection collection = list.get(i);
++            if (objectset != null && !objectset.contains(collection)) {
++                continue;
++            }
++            if (!collection.hasKnownRecipes()) {
++                continue;
++            }
++            collection.canCraft(this.stackedContents, gridW, gridH, this.book);
++            if (!collection.hasFitting()) {
++                continue;
++            }
++            if (filtering && !collection.hasCraftable()) {
++                continue;
++            }
++            list1.add(collection);
+         }
+ 
+         this.recipeBookPage.updateCollections(list1, p_100383_);
 @@ -297,7 +_,7 @@
          }
  
