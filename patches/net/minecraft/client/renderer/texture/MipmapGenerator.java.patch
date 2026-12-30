@@ -1,8 +1,10 @@
 --- a/net/minecraft/client/renderer/texture/MipmapGenerator.java
 +++ b/net/minecraft/client/renderer/texture/MipmapGenerator.java
-@@ -25,12 +_,15 @@
+@@ -24,31 +_,45 @@
+             NativeImage[] anativeimage = new NativeImage[p_252326_ + 1];
              anativeimage[0] = p_251300_[0];
              boolean flag = hasTransparentPixel(anativeimage[0]);
++            long basePtr = anativeimage[0].karma$getPointer();
  
 +            int maxMipmapLevel = net.neoforged.neoforge.client.ClientHooks.getMaxMipmapLevel(anativeimage[0].getWidth(), anativeimage[0].getHeight());
              for (int i = 1; i <= p_252326_; i++) {
@@ -16,12 +18,61 @@
 +                    if (i <= maxMipmapLevel) {
                      int j = nativeimage1.getWidth();
                      int k = nativeimage1.getHeight();
- 
-@@ -48,6 +_,7 @@
-                                 )
-                             );
+-
+-                    for (int l = 0; l < j; l++) {
+-                        for (int i1 = 0; i1 < k; i1++) {
+-                            nativeimage1.setPixelRGBA(
+-                                l,
+-                                i1,
+-                                alphaBlend(
+-                                    nativeimage.getPixelRGBA(l * 2 + 0, i1 * 2 + 0),
+-                                    nativeimage.getPixelRGBA(l * 2 + 1, i1 * 2 + 0),
+-                                    nativeimage.getPixelRGBA(l * 2 + 0, i1 * 2 + 1),
+-                                    nativeimage.getPixelRGBA(l * 2 + 1, i1 * 2 + 1),
+-                                    flag
+-                                )
+-                            );
++                    long srcPtr = nativeimage.karma$getPointer();
++                    long dstPtr = nativeimage1.karma$getPointer();
++                    boolean rustDone = basePtr != 0L
++                        && nativeimage.format() == NativeImage.Format.RGBA
++                        && nativeimage1.format() == NativeImage.Format.RGBA
++                        && net.neoforged.neoforge.internal.KarmaRustRuntime.mipmapRgba8(
++                            srcPtr, nativeimage.getWidth(), nativeimage.getHeight(), dstPtr, j, k, flag
++                        );
++                    if (!rustDone) {
++                        for (int l = 0; l < j; l++) {
++                            for (int i1 = 0; i1 < k; i1++) {
++                                nativeimage1.setPixelRGBA(
++                                    l,
++                                    i1,
++                                    alphaBlend(
++                                        nativeimage.getPixelRGBA(l * 2 + 0, i1 * 2 + 0),
++                                        nativeimage.getPixelRGBA(l * 2 + 1, i1 * 2 + 0),
++                                        nativeimage.getPixelRGBA(l * 2 + 0, i1 * 2 + 1),
++                                        nativeimage.getPixelRGBA(l * 2 + 1, i1 * 2 + 1),
++                                        flag
++                                    )
++                                );
++                            }
                          }
-+                    }
                      }
++                    }
  
                      anativeimage[i] = nativeimage1;
+                 }
+@@ -59,6 +_,14 @@
+     }
+ 
+     private static boolean hasTransparentPixel(NativeImage p_252279_) {
++        if (p_252279_.format() == NativeImage.Format.RGBA) {
++            int rustRes = net.neoforged.neoforge.internal.KarmaRustRuntime.mipmapHasTransparent(
++                p_252279_.karma$getPointer(), p_252279_.getWidth(), p_252279_.getHeight()
++            );
++            if (rustRes >= 0) {
++                return rustRes != 0;
++            }
++        }
+         for (int i = 0; i < p_252279_.getWidth(); i++) {
+             for (int j = 0; j < p_252279_.getHeight(); j++) {
+                 if (p_252279_.getPixelRGBA(i, j) >> 24 == 0) {

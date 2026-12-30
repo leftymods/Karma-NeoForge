@@ -1,0 +1,13 @@
+--- a/com/mojang/blaze3d/platform/NativeImage.java
++++ b/com/mojang/blaze3d/platform/NativeImage.java
+@@ -88,6 +_,10 @@
+         }
+     }
+ 
++    public long karma$getPointer() {
++        return this.pixels;
++    }
++
+     @Override
+     public String toString() {
+         return "NativeImage[" + this.format + " " + this.width + "x" + this.height + "@" + this.pixels + (this.useStbFree ? "S" : "N") + "]";

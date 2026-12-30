@@ -20,6 +20,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -39,7 +42,8 @@ import org.slf4j.LoggerFactory;
 /**
  * Applies safe, one-time Karma performance defaults to a client instance,
  * self-installs the bundled earlydisplay-4.0.45-karma.jar after an OTA upgrade from 306,
- * and downloads the Mesa3D Zink runtime for Vulkan-on-OpenGL when missing.
+ * downloads the Mesa3D Zink runtime for Vulkan-on-OpenGL when missing,
+ * and installs/configures the custom Karma OpenJDK 21.0.14 runtime on 21.1.310+.
  */
 public final class KarmaClientDefaults {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaClientDefaults.class);
@@ -63,6 +67,12 @@ public final class KarmaClientDefaults {
     };
     private static final String ED_REL = "net/neoforged/fancymodloader/earlydisplay/4.0.45-karma/earlydisplay-4.0.45-karma.jar";
     private static final String ED_COORD = "net.neoforged.fancymodloader:earlydisplay:4.0.45-karma";
+    private static final String KARMA_JDK_VERSION = "21.0.14-karma";
+    private static final String KARMA_JDK_DIR_NAME = "jdk-21.0.14-karma";
+    private static final String KARMA_JDK_ZIP = "karma-jdk21-windows-x64.zip";
+    private static final String KARMA_JDK_MARKER = ".karma-jdk-21.0.14-karma";
+    private static final String KARMA_JDK_MIN_VERSION = "21.1.310";
+    private static final long KARMA_JDK_MIN_ZIP_BYTES = 30_000_000L;
     private static final Gson PRETTY_GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
@@ -105,6 +115,14 @@ public final class KarmaClientDefaults {
         }
         removeGcTuningOnce(gameDir, patchJson, version);
         ensureZinkRuntime(gameDir, version);
+        ensureKarmaJdk(gameDir, patchJson, version);
+    }
+
+    /** Returns the installed Karma JDK javaw.exe for the given game directory, or null when absent. */
+    public static Path installedJavaExecutable(Path gameDir) {
+        if (gameDir == null) return null;
+        Path jdkDir = gameDir.resolve("karma-jdk").resolve(KARMA_JDK_DIR_NAME);
+        return isValidJdkDir(jdkDir) ? jdkDir.resolve("bin").resolve("javaw.exe") : null;
     }
 
     /**
@@ -167,6 +185,384 @@ public final class KarmaClientDefaults {
         } catch (Exception e) {
             LOGGER.warn("Could not install Vulkan/Zink runtime: {}", e.getMessage());
         }
+    }
+
+    private static void ensureKarmaJdk(Path gameDir, Path patchJson, String version) {
+        try {
+            if (!KarmaVulkanBackend.isWindows()) return;
+            KarmaBetaConfig.loadClientIfNeeded(gameDir);
+            if (!KarmaBetaConfig.isCustomJavaEnabled()) return;
+            if (!isVersionAtLeast(version, KARMA_JDK_MIN_VERSION)) return;
+
+            Path jdkRoot = gameDir.resolve("karma-jdk");
+            Path target = jdkRoot.resolve(KARMA_JDK_DIR_NAME);
+            Path marker = jdkRoot.resolve(KARMA_JDK_MARKER);
+            Path javaw = target.resolve("bin").resolve("javaw.exe");
+
+            cleanupOldJdkBackups(jdkRoot);
+            if (isKarmaJdkInstalled(target, marker)) {
+                configureLauncherJava(gameDir, patchJson, javaw);
+                return;
+            }
+            if (isValidJdkDir(target)) {
+                // Already extracted (for example manually or by an interrupted run): reuse it.
+                Files.createDirectories(jdkRoot);
+                Files.writeString(marker, KARMA_JDK_VERSION + "\n", StandardCharsets.UTF_8);
+                configureLauncherJava(gameDir, patchJson, javaw);
+                return;
+            }
+
+            String verUrl = (version != null && !version.isBlank())
+                    ? "https://github.com/leftymods/Karma-NeoForge/releases/download/v" + version + "/" + KARMA_JDK_ZIP
+                    : null;
+            String latestUrl = "https://github.com/leftymods/Karma-NeoForge/releases/latest/download/" + KARMA_JDK_ZIP;
+            JDialog dialog = showDownloadDialog("Karma NeoForge", "Скачиваю Karma JDK 21...");
+            try {
+                Path zip = null;
+                if (verUrl != null) zip = downloadJdkZip(verUrl, gameDir, version);
+                if (zip == null) zip = downloadJdkZip(latestUrl, gameDir, version);
+                if (zip == null) {
+                    LOGGER.warn("Could not download {}; keeping current launcher Java", KARMA_JDK_ZIP);
+                    return;
+                }
+                try {
+                    if (installJdkZip(zip, jdkRoot, target, marker) && isKarmaJdkInstalled(target, marker)) {
+                        configureLauncherJava(gameDir, patchJson, javaw);
+                        LOGGER.info("Installed Karma JDK {} into {} (takes effect on next launch)", KARMA_JDK_VERSION, target);
+                    }
+                } finally {
+                    Files.deleteIfExists(zip);
+                }
+            } finally {
+                closeDialog(dialog);
+            }
+        } catch (Exception e) {
+            LOGGER.warn("Could not install Karma JDK: {}", e.getMessage());
+        }
+    }
+
+    private static boolean isKarmaJdkInstalled(Path target, Path marker) {
+        if (!isValidJdkDir(target) || !Files.isRegularFile(marker)) return false;
+        try {
+            return Files.readString(marker, StandardCharsets.UTF_8).trim().equals(KARMA_JDK_VERSION);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static boolean isValidJdkDir(Path dir) {
+        return Files.isRegularFile(dir.resolve("bin").resolve("java.exe"))
+                && Files.isRegularFile(dir.resolve("bin").resolve("javaw.exe"))
+                && Files.isRegularFile(dir.resolve("lib").resolve("modules"))
+                && Files.isRegularFile(dir.resolve("release"));
+    }
+
+    private static Path downloadJdkZip(String url, Path gameDir, String version) {
+        Path tmp = null;
+        try {
+            Files.createDirectories(gameDir);
+            tmp = Files.createTempFile(gameDir, "karma-jdk-dl-", ".zip");
+            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofMinutes(10))
+                    .header("User-Agent", "Karma-NeoForge/" + (version == null ? "dev" : version))
+                    .GET()
+                    .build();
+            HttpResponse<Path> resp = HTTP_CLIENT.send(req, HttpResponse.BodyHandlers.ofFile(tmp));
+            if (resp.statusCode() == 200 && Files.size(tmp) >= KARMA_JDK_MIN_ZIP_BYTES) {
+                return tmp;
+            }
+            LOGGER.warn("Karma JDK download returned HTTP {} ({} bytes) for {}", resp.statusCode(), Files.size(tmp), url);
+            Files.deleteIfExists(tmp);
+        } catch (Exception e) {
+            LOGGER.warn("Failed to download {}: {}", url, e.getMessage());
+            if (tmp != null) {
+                try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+            }
+        }
+        return null;
+    }
+
+    private static boolean installJdkZip(Path zipFile, Path jdkRoot, Path target, Path marker) throws IOException {
+        Files.createDirectories(jdkRoot);
+        Path staging = Files.createTempDirectory(jdkRoot, KARMA_JDK_DIR_NAME + ".tmp-");
+        Path backup = null;
+        try {
+            extractJdkZip(zipFile, staging);
+            if (!isValidJdkDir(staging)) {
+                throw new IOException("Extracted Karma JDK is incomplete");
+            }
+            if (Files.exists(target)) {
+                backup = jdkRoot.resolve(KARMA_JDK_DIR_NAME + ".old-" + System.currentTimeMillis());
+                try {
+                    Files.move(target, backup, StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException locked) {
+                    LOGGER.warn("Karma JDK directory {} is in use; keeping existing installation ({})", target, locked.getMessage());
+                    backup = null;
+                    return false;
+                }
+            }
+            try {
+                Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException moveFailed) {
+                if (backup != null && Files.exists(backup) && !Files.exists(target)) {
+                    try { Files.move(backup, target, StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) {}
+                }
+                throw moveFailed;
+            }
+            Path tmpMarker = Files.createTempFile(jdkRoot, "karma-jdk-marker-", ".tmp");
+            try {
+                Files.writeString(tmpMarker, KARMA_JDK_VERSION + "\n", StandardCharsets.UTF_8);
+                Files.move(tmpMarker, marker, StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(tmpMarker);
+            }
+            if (backup != null) deleteRecursivelyQuietly(backup);
+            return true;
+        } finally {
+            deleteRecursivelyQuietly(staging);
+        }
+    }
+
+    private static void extractJdkZip(Path zipFile, Path staging) throws IOException {
+        try (ZipFile zip = new ZipFile(zipFile.toFile())) {
+            String prefix = null;
+            var entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry e = entries.nextElement();
+                if (e.isDirectory()) continue;
+                String name = normalizeZipName(e.getName());
+                String lower = name.toLowerCase(Locale.ROOT);
+                if (lower.equals("bin/java.exe")) {
+                    prefix = "";
+                    break;
+                }
+                int idx = lower.indexOf("/bin/java.exe");
+                if (idx > 0 && idx + "/bin/java.exe".length() == lower.length()) {
+                    prefix = name.substring(0, idx + 1);
+                    break;
+                }
+            }
+            if (prefix == null) {
+                throw new IOException("Karma JDK archive does not contain bin/java.exe");
+            }
+            entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry e = entries.nextElement();
+                String name = normalizeZipName(e.getName());
+                if (!prefix.isEmpty()) {
+                    if (!name.startsWith(prefix)) continue;
+                    name = name.substring(prefix.length());
+                }
+                if (name.isEmpty()) continue;
+                Path out = staging.resolve(name).normalize();
+                if (!out.startsWith(staging)) {
+                    throw new IOException("Unsafe path in Karma JDK archive: " + e.getName());
+                }
+                if (e.isDirectory()) {
+                    Files.createDirectories(out);
+                } else {
+                    Path parent = out.getParent();
+                    if (parent != null) Files.createDirectories(parent);
+                    try (InputStream in = zip.getInputStream(e)) {
+                        Files.copy(in, out, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
+            }
+        }
+    }
+
+    private static String normalizeZipName(String raw) {
+        String name = raw.replace('\\', '/');
+        while (name.startsWith("./")) name = name.substring(2);
+        return name;
+    }
+
+    private static void cleanupOldJdkBackups(Path jdkRoot) {
+        if (!Files.isDirectory(jdkRoot)) return;
+        try (var stream = Files.list(jdkRoot)) {
+            for (Path p : stream.toList()) {
+                String name = p.getFileName().toString();
+                if (name.startsWith(KARMA_JDK_DIR_NAME + ".old-") || name.startsWith(KARMA_JDK_DIR_NAME + ".tmp-")) {
+                    deleteRecursivelyQuietly(p);
+                }
+            }
+        } catch (IOException ignored) {}
+    }
+
+    private static void deleteRecursivelyQuietly(Path path) {
+        if (path == null || !Files.exists(path)) return;
+        try (var stream = Files.walk(path)) {
+            stream.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                try { Files.deleteIfExists(p); } catch (IOException ignored) {}
+            });
+        } catch (IOException ignored) {}
+    }
+
+    private static void configureLauncherJava(Path gameDir, Path patchJson, Path javaw) {
+        String javaPath = javaw.toAbsolutePath().normalize().toString().replace('\\', '/');
+        try {
+            writeJavaPathMarker(gameDir, javaPath);
+        } catch (Exception e) {
+            LOGGER.warn("Could not write Karma JDK path marker: {}", e.getMessage());
+        }
+        try {
+            if (patchJson != null) {
+                Path instanceRoot = resolveInstanceRoot(patchJson);
+                if (instanceRoot != null) {
+                    Path cfg = instanceRoot.resolve("instance.cfg");
+                    if (Files.isRegularFile(cfg)) {
+                        updateInstanceCfgJavaPath(cfg, javaPath);
+                        return;
+                    }
+                }
+            }
+            // TLauncher / Official launcher: persist the path in karma-jdk/java-path.txt
+            // instead of rewriting versions/<ver>/<ver>.json, which could break launching.
+            LOGGER.info("Saved Karma JDK path for standard/TLauncher: {}", javaPath);
+        } catch (Exception e) {
+            LOGGER.warn("Could not configure launcher Java path: {}", e.getMessage());
+        }
+    }
+
+    private static void updateInstanceCfgJavaPath(Path cfg, String javaPath) throws IOException {
+        String text = Files.readString(cfg, StandardCharsets.UTF_8);
+        String newline = text.contains("\r\n") ? "\r\n" : "\n";
+        boolean endsWithNewline = text.endsWith("\n");
+        String[] raw = text.split("\r?\n", -1);
+        int lineCount = raw.length;
+        if (endsWithNewline && lineCount > 0 && raw[lineCount - 1].isEmpty()) {
+            lineCount--;
+        }
+        List<String> lines = new ArrayList<>(lineCount + 3);
+        for (int i = 0; i < lineCount; i++) lines.add(raw[i]);
+
+        int javaPathIdx = -1;
+        int overrideIdx = -1;
+        int automaticIdx = -1;
+        String currentPath = null;
+        boolean overrideJavaLocation = false;
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            if (line.startsWith("JavaPath=")) {
+                currentPath = line.substring("JavaPath=".length()).trim();
+                javaPathIdx = i;
+            } else if (line.startsWith("OverrideJavaLocation=")) {
+                overrideJavaLocation = Boolean.parseBoolean(line.substring("OverrideJavaLocation=".length()).trim());
+                overrideIdx = i;
+            } else if (line.startsWith("AutomaticJava=")) {
+                automaticIdx = i;
+            }
+        }
+        boolean shouldSet = !overrideJavaLocation
+                || currentPath == null
+                || currentPath.isEmpty()
+                || !isExistingFile(currentPath)
+                || isKarmaOrDefaultJavaPath(currentPath);
+        if (!shouldSet) {
+            LOGGER.info("Keeping user-configured Java path in {}: {}", cfg.getFileName(), currentPath);
+            return;
+        }
+        if (javaPathIdx >= 0) {
+            lines.set(javaPathIdx, "JavaPath=" + javaPath);
+        } else {
+            int insertAt = lines.size();
+            for (int i = 1; i < lines.size(); i++) {
+                if (lines.get(i).startsWith("[")) {
+                    insertAt = i;
+                    break;
+                }
+            }
+            lines.add(insertAt, "JavaPath=" + javaPath);
+            if (overrideIdx >= insertAt) overrideIdx++;
+            if (automaticIdx >= insertAt) automaticIdx++;
+            javaPathIdx = insertAt;
+        }
+        if (overrideIdx >= 0) {
+            lines.set(overrideIdx, "OverrideJavaLocation=true");
+        } else {
+            lines.add(javaPathIdx + 1, "OverrideJavaLocation=true");
+            if (automaticIdx > javaPathIdx) automaticIdx++;
+        }
+        if (automaticIdx >= 0) {
+            lines.set(automaticIdx, "AutomaticJava=false");
+        }
+        StringBuilder out = new StringBuilder(text.length() + 128);
+        for (int i = 0; i < lines.size(); i++) {
+            if (i > 0) out.append(newline);
+            out.append(lines.get(i));
+        }
+        if (endsWithNewline) out.append(newline);
+        String updated = out.toString();
+        if (updated.equals(text)) return;
+        Path tmp = Files.createTempFile(cfg.getParent(), "karma-instance-", ".tmp");
+        try {
+            Files.writeString(tmp, updated, StandardCharsets.UTF_8);
+            Files.move(tmp, cfg, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+        LOGGER.info("Configured Karma JDK in {}: JavaPath={}", cfg.getFileName(), javaPath);
+    }
+
+    private static boolean isExistingFile(String path) {
+        try {
+            return Files.isRegularFile(Path.of(path));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean isKarmaOrDefaultJavaPath(String path) {
+        String norm = path.replace('\\', '/').toLowerCase(Locale.ROOT);
+        if (norm.contains("karma-jdk")) return true;
+        if (norm.contains("/java-runtime-") || norm.contains("/java-runtime/")) return true;
+        return norm.contains("/halkylauncher/java/") || norm.contains("/prismlauncher/java/")
+                || norm.contains("/multimc/java/") || norm.contains("/polymc/java/");
+    }
+
+    private static void writeJavaPathMarker(Path gameDir, String javaPath) throws IOException {
+        Path jdkRoot = gameDir.resolve("karma-jdk");
+        Files.createDirectories(jdkRoot);
+        Path marker = jdkRoot.resolve("java-path.txt");
+        if (Files.isRegularFile(marker)) {
+            try {
+                if (Files.readString(marker, StandardCharsets.UTF_8).trim().equals(javaPath)) return;
+            } catch (IOException ignored) {}
+        }
+        Path tmp = Files.createTempFile(jdkRoot, "java-path-", ".tmp");
+        try {
+            Files.writeString(tmp, javaPath + "\n", StandardCharsets.UTF_8);
+            Files.move(tmp, marker, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    private static boolean isVersionAtLeast(String version, String minimum) {
+        if (version == null || version.isBlank()) return false;
+        int[] v = parseVersion(version);
+        int[] m = parseVersion(minimum);
+        int n = Math.max(v.length, m.length);
+        for (int i = 0; i < n; i++) {
+            int a = i < v.length ? v[i] : 0;
+            int b = i < m.length ? m[i] : 0;
+            if (a != b) return a > b;
+        }
+        return true;
+    }
+
+    private static int[] parseVersion(String version) {
+        String[] raw = version.trim().split("[^0-9]+");
+        int[] out = new int[raw.length];
+        int n = 0;
+        for (String s : raw) {
+            if (s.isEmpty()) continue;
+            try { out[n++] = Integer.parseInt(s); } catch (NumberFormatException ignored) {}
+        }
+        if (n == out.length) return out;
+        int[] trimmed = new int[n];
+        System.arraycopy(out, 0, trimmed, 0, n);
+        return trimmed;
     }
 
     private static Path downloadZip(String url, Path gameDir, String version) {
@@ -459,8 +855,8 @@ public final class KarmaClientDefaults {
     private static JDialog showDownloadDialog(String title, String message) {
         if (GraphicsEnvironment.isHeadless()) return null;
         try {
-            JDialog[] holder = new JDialog[1];
-            SwingUtilities.invokeAndWait(() -> {
+            java.util.concurrent.atomic.AtomicReference<JDialog> holder = new java.util.concurrent.atomic.AtomicReference<>();
+            SwingUtilities.invokeLater(() -> {
                 JDialog d = new JDialog();
                 d.setTitle(title);
                 JPanel panel = new JPanel(new BorderLayout(0, 8));
@@ -475,9 +871,9 @@ public final class KarmaClientDefaults {
                 d.setLocationRelativeTo(null);
                 d.setAlwaysOnTop(true);
                 d.setVisible(true);
-                holder[0] = d;
+                holder.set(d);
             });
-            return holder[0];
+            return holder.get();
         } catch (Exception ignored) {
             return null;
         }

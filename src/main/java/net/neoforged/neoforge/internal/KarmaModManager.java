@@ -4,9 +4,11 @@ import com.mojang.brigadier.CommandDispatcher;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -25,11 +27,17 @@ import org.slf4j.LoggerFactory;
 public final class KarmaModManager {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaModManager.class);
     private static final int ADMIN_PERMISSION_LEVEL = 4;
-    private static final ExecutorService ACTION_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "karma-mod-manager");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final Object MANIFEST_LOCK = new Object();
+    private static final ExecutorService ACTION_EXECUTOR = new ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(16),
+            r -> {
+                Thread t = new Thread(r, "karma-mod-manager");
+                t.setDaemon(true);
+                return t;
+            },
+            (r, ex) -> LOGGER.warn("KarmaModManager queue full; dropping duplicate action")
+    );
 
     private KarmaModManager() {}
 
@@ -48,10 +56,12 @@ public final class KarmaModManager {
     }
 
     public static KarmaModManifest loadCurrent(MinecraftServer server) {
-        Path dir = serverDir(server);
-        KarmaModManifest manifest = KarmaModManifest.load(dir);
-        manifest.syncFromDisk(dir.resolve("mods"));
-        return manifest;
+        synchronized (MANIFEST_LOCK) {
+            Path dir = serverDir(server);
+            KarmaModManifest manifest = KarmaModManifest.load(dir);
+            manifest.syncFromDisk(dir.resolve("mods"));
+            return manifest;
+        }
     }
 
     public static void sendSync(ServerPlayer player, boolean openPanel, String message) {

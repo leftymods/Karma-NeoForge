@@ -19,13 +19,20 @@ public final class KarmaMemoryOptimizer {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaMemoryOptimizer.class);
     private static final int MAX_CACHE_ENTRIES = 600_000;
     private static final int MAX_SHAPE_CACHE_ENTRIES = 64_000;
-    private static volatile ConcurrentHashMap<VertexKey, int[]> VERTEX_CACHE = new ConcurrentHashMap<>(16_384);
-    private static volatile AtomicInteger VERTEX_SIZE = new AtomicInteger();
-    private static volatile ConcurrentHashMap<List<AABB>, VoxelShape> SHAPE_CACHE = new ConcurrentHashMap<>(4_096);
-    private static volatile AtomicInteger SHAPE_SIZE = new AtomicInteger();
+    private static volatile CacheBucket<VertexKey, int[]> VERTEX_BUCKET = new CacheBucket<>(16_384);
+    private static volatile CacheBucket<List<AABB>, VoxelShape> SHAPE_BUCKET = new CacheBucket<>(4_096);
     private static final AtomicLong DEDUP_HITS = new AtomicLong();
     private static final AtomicLong SHAPE_HITS = new AtomicLong();
     private static final AtomicLong SAVED_BYTES = new AtomicLong();
+
+    private static final class CacheBucket<K, V> {
+        final ConcurrentHashMap<K, V> map;
+        final AtomicInteger size = new AtomicInteger();
+
+        CacheBucket(int initialCapacity) {
+            this.map = new ConcurrentHashMap<>(initialCapacity);
+        }
+    }
 
     private KarmaMemoryOptimizer() {}
 
@@ -37,30 +44,31 @@ public final class KarmaMemoryOptimizer {
         if (data == null || data.length == 0 || !KarmaBetaConfig.isFerriteModeEnabled()) {
             return data;
         }
-        ConcurrentHashMap<VertexKey, int[]> cache = VERTEX_CACHE;
-        AtomicInteger size = VERTEX_SIZE;
-        if (size.get() >= MAX_CACHE_ENTRIES) {
+        CacheBucket<VertexKey, int[]> bucket = VERTEX_BUCKET;
+        if (bucket.size.get() >= MAX_CACHE_ENTRIES) {
             return data;
         }
-        VertexKey key = new VertexKey(data);
-        int[] existing = cache.get(key);
+        VertexKey lookupKey = new VertexKey(data);
+        int[] existing = bucket.map.get(lookupKey);
         if (existing != null) {
             DEDUP_HITS.incrementAndGet();
             SAVED_BYTES.addAndGet((long) data.length * 4L + 16L);
             return existing;
         }
-        if (size.incrementAndGet() > MAX_CACHE_ENTRIES) {
-            size.decrementAndGet();
+        if (bucket.size.incrementAndGet() > MAX_CACHE_ENTRIES) {
+            bucket.size.decrementAndGet();
             return data;
         }
-        int[] raced = cache.putIfAbsent(key, data);
+        // Only clone on insert so cache hits avoid allocating a copy of every quad vertex array.
+        VertexKey storedKey = new VertexKey(data.clone(), lookupKey.hash);
+        int[] raced = bucket.map.putIfAbsent(storedKey, storedKey.data);
         if (raced != null) {
-            size.decrementAndGet();
+            bucket.size.decrementAndGet();
             DEDUP_HITS.incrementAndGet();
             SAVED_BYTES.addAndGet((long) data.length * 4L + 16L);
             return raced;
         }
-        return data;
+        return storedKey.data;
     }
 
     /**
@@ -71,27 +79,26 @@ public final class KarmaMemoryOptimizer {
         if (shape == null || shape.isEmpty() || !KarmaBetaConfig.isFerriteModeEnabled()) {
             return shape;
         }
-        ConcurrentHashMap<List<AABB>, VoxelShape> cache = SHAPE_CACHE;
-        AtomicInteger size = SHAPE_SIZE;
-        if (size.get() >= MAX_SHAPE_CACHE_ENTRIES) {
+        CacheBucket<List<AABB>, VoxelShape> bucket = SHAPE_BUCKET;
+        if (bucket.size.get() >= MAX_SHAPE_CACHE_ENTRIES) {
             return shape;
         }
         List<AABB> boxes = shape.toAabbs();
         if (boxes.isEmpty() || boxes.size() > 64) {
             return shape;
         }
-        VoxelShape existing = cache.get(boxes);
+        VoxelShape existing = bucket.map.get(boxes);
         if (existing != null) {
             SHAPE_HITS.incrementAndGet();
             return existing;
         }
-        if (size.incrementAndGet() > MAX_SHAPE_CACHE_ENTRIES) {
-            size.decrementAndGet();
+        if (bucket.size.incrementAndGet() > MAX_SHAPE_CACHE_ENTRIES) {
+            bucket.size.decrementAndGet();
             return shape;
         }
-        VoxelShape raced = cache.putIfAbsent(boxes, shape);
+        VoxelShape raced = bucket.map.putIfAbsent(boxes, shape);
         if (raced != null) {
-            size.decrementAndGet();
+            bucket.size.decrementAndGet();
             SHAPE_HITS.incrementAndGet();
             return raced;
         }
@@ -100,22 +107,20 @@ public final class KarmaMemoryOptimizer {
 
     /** Clears temporary deduplication maps after resource/model reload so they never pin RAM in-game. */
     public static void clearReloadCaches() {
-        ConcurrentHashMap<VertexKey, int[]> old = VERTEX_CACHE;
-        int entries = old.size();
+        CacheBucket<VertexKey, int[]> old = VERTEX_BUCKET;
+        int entries = old.map.size();
         if (entries > 0) {
-            VERTEX_CACHE = new ConcurrentHashMap<>(16_384);
-            VERTEX_SIZE = new AtomicInteger();
+            VERTEX_BUCKET = new CacheBucket<>(16_384);
             LOGGER.info("KarmaMemoryOptimizer: dropped {} cached vertex keys ({})", entries, statusSummary());
         }
     }
 
     /** Clears the VoxelShape deduplication cache explicitly (not called during model reload). */
     public static void clearShapeCache() {
-        ConcurrentHashMap<List<AABB>, VoxelShape> old = SHAPE_CACHE;
-        int entries = old.size();
+        CacheBucket<List<AABB>, VoxelShape> old = SHAPE_BUCKET;
+        int entries = old.map.size();
         if (entries > 0) {
-            SHAPE_CACHE = new ConcurrentHashMap<>(4_096);
-            SHAPE_SIZE = new AtomicInteger();
+            SHAPE_BUCKET = new CacheBucket<>(4_096);
             LOGGER.info("KarmaMemoryOptimizer: dropped {} cached voxel shapes", entries);
         }
     }
@@ -142,8 +147,12 @@ public final class KarmaMemoryOptimizer {
         final int hash;
 
         VertexKey(int[] data) {
+            this(data, Arrays.hashCode(data));
+        }
+
+        VertexKey(int[] data, int hash) {
             this.data = data;
-            this.hash = Arrays.hashCode(data);
+            this.hash = hash;
         }
 
         @Override

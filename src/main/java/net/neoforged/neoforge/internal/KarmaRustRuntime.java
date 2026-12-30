@@ -48,8 +48,7 @@ public final class KarmaRustRuntime {
             Path tmp = Files.createTempFile(nativeDir, "karma-rt-", ".tmp");
             try {
                 Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
-                long newSize = Files.size(tmp);
-                boolean needsReplace = !Files.isRegularFile(dll) || Files.size(dll) != newSize;
+                boolean needsReplace = !Files.isRegularFile(dll) || !sha256Equal(dll, tmp);
                 if (needsReplace) {
                     try {
                         Files.move(tmp, dll, StandardCopyOption.REPLACE_EXISTING);
@@ -63,9 +62,13 @@ public final class KarmaRustRuntime {
             }
             System.load(dll.toAbsolutePath().toString());
             extractedDll = dll;
-            loaded = true;
-            LOGGER.info("Loaded KarmaRustRuntime native library: {} (v0x{})", dll, Integer.toHexString(nativeVersion()));
-            runSelfCheck();
+            KarmaRustFfm.initialize(dll);
+            boolean checkOk = runSelfCheck();
+            loaded = checkOk;
+            if (checkOk) {
+                LOGGER.info("Loaded KarmaRustRuntime native library: {} (v0x{}, ffm={})",
+                        dll, Integer.toHexString(nativeVersion()), KarmaRustFfm.isAvailable());
+            }
         } catch (UnsatisfiedLinkError | IOException e) {
             LOGGER.warn("Could not load karma_rt_rust.dll (falling back to pure Java): {}", e.toString());
         }
@@ -93,6 +96,110 @@ public final class KarmaRustRuntime {
     private static native void nativeSortInts(int[] data, int count);
     private static native int nativeBatchDistanceSq(double[] coords, double[] out, int count, double ox, double oy, double oz);
     private static native boolean nativeSetEnv(String key, String value);
+
+    // Zero-GetPrimitiveArrayCritical address-based native entrypoints (v0.4.0)
+    private static native boolean nativeMipmapHasTransparentAddr(long srcAddr, int width, int height);
+    private static native int nativeMipmapRgba8Addr(long srcAddr, int srcW, int srcH, long dstAddr, int dstW, int dstH, boolean hasTransparent);
+    private static native int nativeLz4CompressAddr(long srcAddr, int srcLen, long dstAddr, int dstCap);
+    private static native int nativeLz4DecompressAddr(long srcAddr, int srcLen, long dstAddr, int dstCap);
+    private static native int nativeZlibCompressAddr(long srcAddr, int srcLen, long dstAddr, int dstCap, int level);
+    private static native int nativeZlibDecompressAddr(long srcAddr, int srcLen, long dstAddr, int dstCap);
+    private static native long nativePngDecodeAddr(long srcAddr, int srcLen, long metaOutAddr);
+    private static native void nativeFreeAddr(long ptr);
+
+    public static boolean isFfmActive() {
+        return KarmaRustFfm.isAvailable();
+    }
+
+    /** Zero-copy transparency check on off-heap RGBA8 pixels (FFM preferred, address-JNI fallback). */
+    public static int mipmapHasTransparent(long srcAddr, int width, int height) {
+        if (!loaded || srcAddr == 0L || width <= 0 || height <= 0) return -1;
+        int ffm = KarmaRustFfm.mipmapHasTransparent(srcAddr, width, height);
+        if (ffm >= 0) return ffm;
+        try {
+            return nativeMipmapHasTransparentAddr(srcAddr, width, height) ? 1 : 0;
+        } catch (UnsatisfiedLinkError e) {
+            return -1;
+        }
+    }
+
+    /** Zero-copy gamma-correct RGBA8 mipmap downsample directly on NativeImage memory. */
+    public static boolean mipmapRgba8(long srcAddr, int srcW, int srcH, long dstAddr, int dstW, int dstH, boolean hasTransparent) {
+        if (!loaded || srcAddr == 0L || dstAddr == 0L || srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) return false;
+        int ffm = KarmaRustFfm.mipmapRgba8(srcAddr, srcW, srcH, dstAddr, dstW, dstH, hasTransparent);
+        if (ffm > 0) return true;
+        try {
+            return nativeMipmapRgba8Addr(srcAddr, srcW, srcH, dstAddr, dstW, dstH, hasTransparent) > 0;
+        } catch (UnsatisfiedLinkError e) {
+            return false;
+        }
+    }
+
+    /** Raw LZ4 block compression over off-heap addresses (zero GetPrimitiveArrayCritical). */
+    public static int lz4CompressDirect(long srcAddr, int srcLen, long dstAddr, int dstCap) {
+        if (!loaded || srcAddr == 0L || dstAddr == 0L || srcLen <= 0 || dstCap <= 0) return 0;
+        int ffm = KarmaRustFfm.lz4Compress(srcAddr, srcLen, dstAddr, dstCap);
+        if (ffm >= 0) return ffm;
+        try {
+            return nativeLz4CompressAddr(srcAddr, srcLen, dstAddr, dstCap);
+        } catch (UnsatisfiedLinkError e) {
+            return 0;
+        }
+    }
+
+    /** Raw LZ4 block decompression over off-heap addresses (zero GetPrimitiveArrayCritical). */
+    public static int lz4DecompressDirect(long srcAddr, int srcLen, long dstAddr, int dstCap) {
+        if (!loaded || srcAddr == 0L || dstAddr == 0L || srcLen <= 0 || dstCap <= 0) return 0;
+        int ffm = KarmaRustFfm.lz4Decompress(srcAddr, srcLen, dstAddr, dstCap);
+        if (ffm >= 0) return ffm;
+        try {
+            return nativeLz4DecompressAddr(srcAddr, srcLen, dstAddr, dstCap);
+        } catch (UnsatisfiedLinkError e) {
+            return 0;
+        }
+    }
+
+    /** Zlib compression over off-heap addresses (compatible with RegionFileVersion.VERSION_DEFLATE). */
+    public static int zlibCompressDirect(long srcAddr, int srcLen, long dstAddr, int dstCap, int level) {
+        if (!loaded || srcAddr == 0L || dstAddr == 0L || srcLen <= 0 || dstCap <= 0) return 0;
+        int ffm = KarmaRustFfm.zlibCompress(srcAddr, srcLen, dstAddr, dstCap, level);
+        if (ffm >= 0) return ffm;
+        try {
+            return nativeZlibCompressAddr(srcAddr, srcLen, dstAddr, dstCap, level);
+        } catch (UnsatisfiedLinkError e) {
+            return 0;
+        }
+    }
+
+    /** Zlib decompression over off-heap addresses (compatible with RegionFileVersion.VERSION_DEFLATE). */
+    public static int zlibDecompressDirect(long srcAddr, int srcLen, long dstAddr, int dstCap) {
+        if (!loaded || srcAddr == 0L || dstAddr == 0L || srcLen <= 0 || dstCap <= 0) return 0;
+        int ffm = KarmaRustFfm.zlibDecompress(srcAddr, srcLen, dstAddr, dstCap);
+        if (ffm >= 0) return ffm;
+        try {
+            return nativeZlibDecompressAddr(srcAddr, srcLen, dstAddr, dstCap);
+        } catch (UnsatisfiedLinkError e) {
+            return 0;
+        }
+    }
+
+    /** Decodes PNG bytes from off-heap memory into a Rust off-heap RGBA8 buffer. Free with freeDirect(). */
+    public static long pngDecodeDirect(long srcAddr, int srcLen, long metaOutAddr) {
+        if (!loaded || srcAddr == 0L || srcLen <= 0 || metaOutAddr == 0L) return 0L;
+        try {
+            return nativePngDecodeAddr(srcAddr, srcLen, metaOutAddr);
+        } catch (UnsatisfiedLinkError e) {
+            return 0L;
+        }
+    }
+
+    public static void freeDirect(long ptr) {
+        if (!loaded || ptr == 0L) return;
+        if (KarmaRustFfm.free(ptr)) return;
+        try {
+            nativeFreeAddr(ptr);
+        } catch (UnsatisfiedLinkError ignored) {}
+    }
 
     public static Path getExtractedDll() {
         return extractedDll;
@@ -232,7 +339,30 @@ public final class KarmaRustRuntime {
         }
     }
 
-    private static void runSelfCheck() {
+    private static boolean sha256Equal(Path a, Path b) {
+        try {
+            if (Files.size(a) != Files.size(b)) return false;
+            java.security.MessageDigest mdA = java.security.MessageDigest.getInstance("SHA-256");
+            java.security.MessageDigest mdB = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[8192];
+            updateDigest(a, mdA, buf);
+            updateDigest(b, mdB, buf);
+            return java.util.Arrays.equals(mdA.digest(), mdB.digest());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static void updateDigest(Path path, java.security.MessageDigest md, byte[] buf) throws IOException {
+        try (InputStream in = Files.newInputStream(path)) {
+            int read;
+            while ((read = in.read(buf)) != -1) {
+                md.update(buf, 0, read);
+            }
+        }
+    }
+
+    private static boolean runSelfCheck() {
         try {
             byte[] src = new byte[512];
             byte[] packed = new byte[256];
@@ -253,19 +383,60 @@ public final class KarmaRustRuntime {
             byte[] vis = new byte[1];
             int v = nativeFrustumCullBatch(boxes, planes, vis, 1);
             boolean ok = (p == 256 && u == 512 && unpacked[511] == 15 && ia[0] == 1 && la[0] == 2L && dists[0] == 14.0 && v == 1 && h != 0L);
-            if (!ok) {
-                LOGGER.warn("KarmaRustRuntime self-check mismatch; disabling native path");
-                loaded = false;
-            } else {
-                LOGGER.info("KarmaRustRuntime self-check OK (hash/nibbles/sort/dist/frustum verified)");
+
+            // Verify v0.4.0 zero-pin address helpers (LZ4, Zlib, Mipmap)
+            boolean v4Ok = false;
+            long tmpIn = org.lwjgl.system.MemoryUtil.nmemAlloc(512);
+            long tmpComp = org.lwjgl.system.MemoryUtil.nmemAlloc(1024);
+            long tmpOut = org.lwjgl.system.MemoryUtil.nmemAlloc(512);
+            try {
+                if (tmpIn != 0L && tmpComp != 0L && tmpOut != 0L) {
+                    for (int i = 0; i < 512; i++) {
+                        org.lwjgl.system.MemoryUtil.memPutByte(tmpIn + i, (byte) ((i / 4) & 0xFF));
+                    }
+                    int lz4Len = nativeLz4CompressAddr(tmpIn, 512, tmpComp, 1024);
+                    int lz4Dec = lz4Len > 0 ? nativeLz4DecompressAddr(tmpComp, lz4Len, tmpOut, 512) : 0;
+                    boolean lz4Ok = lz4Dec == 512
+                            && org.lwjgl.system.MemoryUtil.memGetByte(tmpOut + 500) == org.lwjgl.system.MemoryUtil.memGetByte(tmpIn + 500);
+
+                    int zLen = nativeZlibCompressAddr(tmpIn, 512, tmpComp, 1024, 3);
+                    int zDec = zLen > 0 ? nativeZlibDecompressAddr(tmpComp, zLen, tmpOut, 512) : 0;
+                    boolean zOk = zDec == 512
+                            && org.lwjgl.system.MemoryUtil.memGetByte(tmpOut + 500) == org.lwjgl.system.MemoryUtil.memGetByte(tmpIn + 500);
+
+                    // 4x4 RGBA8 mipmap -> 2x2
+                    for (int i = 0; i < 16; i++) {
+                        org.lwjgl.system.MemoryUtil.memPutInt(tmpIn + i * 4L, 0xFF804020);
+                    }
+                    boolean transp = nativeMipmapHasTransparentAddr(tmpIn, 4, 4);
+                    boolean mipOk = !transp && nativeMipmapRgba8Addr(tmpIn, 4, 4, tmpOut, 2, 2, false) > 0;
+                    v4Ok = lz4Ok && zOk && mipOk;
+                }
+            } finally {
+                if (tmpIn != 0L) org.lwjgl.system.MemoryUtil.nmemFree(tmpIn);
+                if (tmpComp != 0L) org.lwjgl.system.MemoryUtil.nmemFree(tmpComp);
+                if (tmpOut != 0L) org.lwjgl.system.MemoryUtil.nmemFree(tmpOut);
             }
+
+            if (!ok || !v4Ok) {
+                LOGGER.warn("KarmaRustRuntime self-check mismatch (core={}, v4={}); disabling native path", ok, v4Ok);
+                return false;
+            }
+            LOGGER.info("KarmaRustRuntime self-check OK (hash/nibbles/sort/dist/frustum/lz4/zlib/mipmap verified, ffm={})",
+                    KarmaRustFfm.isAvailable());
+            return true;
         } catch (UnsatisfiedLinkError e) {
             LOGGER.warn("KarmaRustRuntime self-check link error; disabling native path: {}", e.toString());
-            loaded = false;
+            return false;
         }
     }
 
     public static String statusSummary() {
-        return "KarmaRustRuntime: " + (loaded ? "активен (karma_rt_rust.dll)" : "выключен / Java fallback");
+        if (!loaded) {
+            return "KarmaRustRuntime: выключен / Java fallback";
+        }
+        return "KarmaRustRuntime: активен (karma_rt_rust.dll v0x"
+                + Integer.toHexString(nativeRuntimeVersion())
+                + (KarmaRustFfm.isAvailable() ? ", FFM" : ", addr-JNI") + ")";
     }
 }

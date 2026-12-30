@@ -59,6 +59,12 @@ public final class KarmaUpdateChecker {
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
+    private static final java.util.concurrent.ExecutorService UPDATE_EXECUTOR =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "karma-update-checker");
+                t.setDaemon(true);
+                return t;
+            });
 
     private KarmaUpdateChecker() {}
 
@@ -67,6 +73,7 @@ public final class KarmaUpdateChecker {
         net.neoforged.neoforge.internal.KarmaRustRuntime.initialize(root);
         Path patch = findPatchJson(root);
         KarmaClientDefaults.applyOnce(root, patch, normalize(currentVersion()));
+        KarmaFpsDefaults.applyOnce(root);
         if (patch == null) return;
         Path instance = resolveInstanceRoot(patch);
         if (instance == null) return;
@@ -99,7 +106,7 @@ public final class KarmaUpdateChecker {
             } finally {
                 CHECKING.set(false);
             }
-        });
+        }, UPDATE_EXECUTOR);
     }
 
     @Nullable
@@ -197,8 +204,11 @@ public final class KarmaUpdateChecker {
                         copy(uniFile, stdVersionDir.resolve("neoforge-" + newVer + "-universal.jar"));
                     }
                     Path installLog = updates.resolve("install-" + newVer + ".log");
-                    Path javaBin = Path.of(System.getProperty("java.home"), "bin",
-                            java.io.File.separatorChar == '\\' ? "javaw.exe" : "java");
+                    Path javaBin = KarmaClientDefaults.installedJavaExecutable(gameDir);
+                    if (javaBin == null || !Files.isRegularFile(javaBin)) {
+                        javaBin = Path.of(System.getProperty("java.home"), "bin",
+                                java.io.File.separatorChar == '\\' ? "javaw.exe" : "java");
+                    }
                     if (!Files.isRegularFile(javaBin)) {
                         javaBin = Path.of(System.getProperty("java.home"), "bin", "java");
                     }
@@ -265,7 +275,7 @@ public final class KarmaUpdateChecker {
                 RESULT.set(r.withStatus(Status.FAILED, "Ошибка загрузки обновления"));
                 APPLYING.set(false);
             }
-        });
+        }, UPDATE_EXECUTOR);
     }
 
     private static long assetWeight(String name, String currentVer) {

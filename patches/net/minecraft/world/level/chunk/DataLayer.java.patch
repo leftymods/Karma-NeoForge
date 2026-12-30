@@ -63,7 +63,7 @@
          byte[] abyte = this.getData();
          int i = getByteIndex(p_62558_);
          int j = getNibbleIndex(p_62558_);
-@@ -93,6 +_,35 @@
+@@ -93,6 +_,37 @@
          }
  
          return this.data;
@@ -71,18 +71,20 @@
 +
 +    /** Unpacks all 4096 4-bit light values into {@code dst} (using Rust zero-copy JNI when active). */
 +    public int unpackAll(byte[] dst) {
-+        if (this.data == null) {
++        byte[] abyte = this.data;
++        if (abyte == null) {
 +            int n = Math.min(4096, dst.length);
 +            Arrays.fill(dst, 0, n, (byte)this.defaultValue);
 +            return n;
 +        }
-+        return net.neoforged.neoforge.internal.KarmaRustRuntime.unpackNibbles(this.data, dst, 2048);
++        return net.neoforged.neoforge.internal.KarmaRustRuntime.unpackNibbles(abyte, dst, 2048);
 +    }
 +
 +    /** Packs up to 4096 unpacked 4-bit light values from {@code src} into this layer (using Rust zero-copy JNI when active). */
 +    public int packAll(byte[] src) {
 +        int count = Math.min(4096, src.length);
-+        if (this.data == null && count > 0) {
++        byte[] abyte = this.data;
++        if (abyte == null && count > 0) {
 +            int def = this.defaultValue & 15;
 +            boolean matchesDefault = true;
 +            for (int i = 0; i < count; i++) {
@@ -95,7 +97,7 @@
 +                return count / 2;
 +            }
 +        }
-+        return net.neoforged.neoforge.internal.KarmaRustRuntime.packNibbles(src, this.getData(), count);
++        return net.neoforged.neoforge.internal.KarmaRustRuntime.packNibbles(src, abyte != null ? abyte : this.getData(), count);
      }
  
      public DataLayer copy() {

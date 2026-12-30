@@ -55,6 +55,9 @@ public final class KarmaBetaConfig {
     }
 
     private static synchronized void load(Path file, boolean isServer) {
+        if (loaded && file.equals(activeFile) && activeIsServer == isServer) {
+            return;
+        }
         activeFile = file;
         activeIsServer = isServer;
         Path marker = file.getParent() != null ? file.getParent().resolve(DEFAULT_MARKER) : null;
