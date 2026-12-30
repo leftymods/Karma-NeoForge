@@ -29,6 +29,23 @@
      }
  
      private void close() {
+@@ -73,6 +_,16 @@
+             this.latency = (this.latency * 3 + i) / 4;
+             this.keepAlivePending = false;
+         } else if (!this.isSingleplayerOwner()) {
++            // Karma: during cold-join configuration, delayed/stale keepalive replies can arrive after a client stall;
++            // ignore them here and let keepConnectionAlive() enforce the 120s timeout instead of dropping the player.
++            if (this instanceof ServerConfigurationPacketListenerImpl) {
++                LOGGER.debug("Ignoring stale keepAlive during configuration for {} (pending={}, got={}, expected={})",
++                    this.playerProfile().getName(), this.keepAlivePending, p_294627_.getId(), this.keepAliveChallenge);
++                return;
++            }
++            LOGGER.info("Disconnecting {} due to stale keepAlive (pending={}, got={}, expected={}, elapsedMs={})",
++                this.playerProfile().getName(), this.keepAlivePending, p_294627_.getId(), this.keepAliveChallenge,
++                Util.getMillis() - this.keepAliveTime);
+             this.disconnect(TIMEOUT_DISCONNECTION_MESSAGE);
+         }
+     }
 @@ -83,6 +_,32 @@
  
      @Override
@@ -62,7 +79,7 @@
      }
  
      @Override
-@@ -102,10 +_,12 @@
+@@ -102,10 +_,15 @@
      protected void keepConnectionAlive() {
          this.server.getProfiler().push("keepAlive");
          long i = Util.getMillis();
@@ -71,13 +88,28 @@
              if (this.keepAlivePending) {
 -                this.disconnect(TIMEOUT_DISCONNECTION_MESSAGE);
 -            } else if (this.checkIfClosed(i)) {
-+                if (i - this.keepAliveTime >= KEEP_ALIVE_TIMEOUT_MS) {
++                long elapsed = i - this.keepAliveTime;
++                if (elapsed >= KEEP_ALIVE_TIMEOUT_MS) {
++                    LOGGER.info("Disconnecting {} due to keepAlive timeout after {}ms (limit={}ms, challenge={})",
++                        this.playerProfile().getName(), elapsed, KEEP_ALIVE_TIMEOUT_MS, this.keepAliveChallenge);
 +                    this.disconnect(TIMEOUT_DISCONNECTION_MESSAGE);
 +                }
 +            } else if (i - this.keepAliveTime >= 15000L && this.checkIfClosed(i)) {
                  this.keepAlivePending = true;
                  this.keepAliveTime = i;
                  this.keepAliveChallenge = i;
+@@ -118,7 +_,10 @@
+ 
+     private boolean checkIfClosed(long p_339648_) {
+         if (this.closed) {
+-            if (p_339648_ - this.closedListenerTime >= 15000L) {
++            long elapsed = p_339648_ - this.closedListenerTime;
++            if (elapsed >= 15000L) {
++                LOGGER.info("Disconnecting {} due to closedListenerTimeout after {}ms",
++                    this.playerProfile().getName(), elapsed);
+                 this.disconnect(TIMEOUT_DISCONNECTION_MESSAGE);
+             }
+ 
 @@ -141,7 +_,10 @@
          this.send(p_294278_, null);
      }
