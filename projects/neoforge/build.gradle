@@ -180,16 +180,16 @@ neoDev {
             def karmaHeapGb = Math.max(4, Math.min(9, (int) Math.floor(karmaPhysicalBytes / 1073741824d * 0.67d)))
             if (project.hasProperty("karmaHeapMb")) {
                 def hm = Integer.parseInt(project.property("karmaHeapMb").toString())
-                jvmArguments.addAll("-Xms512M", "-Xmx${hm}M", "-XX:+UseG1GC", "-XX:+ExplicitGCInvokesConcurrent", "-XX:MaxGCPauseMillis=50")
+                jvmArguments.addAll("-Xms512M", "-Xmx${hm}M", "-XX:+UseG1GC", "-XX:+ExplicitGCInvokesConcurrent", "-XX:MaxGCPauseMillis=50", "-XX:ReservedCodeCacheSize=768M")
             } else {
-                jvmArguments.addAll("-Xms4G", "-Xmx${karmaHeapGb}G", "-XX:+UseG1GC", "-XX:+ExplicitGCInvokesConcurrent", "-XX:MaxGCPauseMillis=50", "-Xlog:gc:file=karma-gc.log:uptime,level,tags:filecount=2,filesize=2M")
+                jvmArguments.addAll("-Xms4G", "-Xmx${karmaHeapGb}G", "-XX:+UseG1GC", "-XX:+ExplicitGCInvokesConcurrent", "-XX:MaxGCPauseMillis=50", "-XX:ReservedCodeCacheSize=768M", "-Xlog:gc:file=karma-gc.log:uptime,level,tags:filecount=2,filesize=2M")
             }
             if (project.hasProperty("karmaUsername")) {
                 programArguments.addAll("--username", project.property("karmaUsername").toString())
             } else {
                 programArguments.addAll("--username", "leftymods")
             }
-            systemProperty("max.bg.threads", "8")
+            systemProperty("max.bg.threads", "4")
             systemProperty("karma.chunkDecodeThreads", "3")
             def karmaExpFile = gameDirectory.file("config/karma-experimental.properties").get().asFile
             def karmaZinkDll = gameDirectory.file("karma-vulkan/opengl32.dll").get().asFile

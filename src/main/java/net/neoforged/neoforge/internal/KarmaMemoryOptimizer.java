@@ -113,6 +113,7 @@ public final class KarmaMemoryOptimizer {
             VERTEX_BUCKET = new CacheBucket<>(16_384);
             LOGGER.info("KarmaMemoryOptimizer: dropped {} cached vertex keys ({})", entries, statusSummary());
         }
+        clearShapeCache();
     }
 
     /** Clears the VoxelShape deduplication cache explicitly (not called during model reload). */

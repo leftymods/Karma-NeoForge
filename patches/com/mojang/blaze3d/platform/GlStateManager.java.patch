@@ -1,6 +1,6 @@
 --- a/com/mojang/blaze3d/platform/GlStateManager.java
 +++ b/com/mojang/blaze3d/platform/GlStateManager.java
-@@ -44,6 +_,23 @@
+@@ -44,6 +_,24 @@
          .mapToObj(p_157120_ -> new GlStateManager.TextureState())
          .toArray(GlStateManager.TextureState[]::new);
      private static final GlStateManager.ColorMask COLOR_MASK = new GlStateManager.ColorMask();
@@ -9,6 +9,7 @@
 +    private static int cachedScissorY = Integer.MIN_VALUE;
 +    private static int cachedScissorW = -1;
 +    private static int cachedScissorH = -1;
++    private static int lastDrawFbo = -1;
 +
 +    /** Resets cached viewport/scissor state after a framebuffer resize or swapchain recreation. */
 +    public static void invalidateViewportAndScissor() {
@@ -51,11 +52,15 @@
      }
  
      public static int glGetProgrami(int p_84382_, int p_84383_) {
-@@ -333,6 +_,7 @@
+@@ -333,6 +_,11 @@
  
      public static void _glBindFramebuffer(int p_84487_, int p_84488_) {
          RenderSystem.assertOnRenderThreadOrInit();
-+        invalidateViewportAndScissor();
++        boolean changesDraw = (p_84487_ == GL30.GL_FRAMEBUFFER || p_84487_ == GL30.GL_DRAW_FRAMEBUFFER);
++        if (changesDraw && p_84488_ != lastDrawFbo) {
++            lastDrawFbo = p_84488_;
++            invalidateViewportAndScissor();
++        }
          GL30.glBindFramebuffer(p_84487_, p_84488_);
      }
  

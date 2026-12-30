@@ -23,6 +23,7 @@ public final class KarmaVulkanBackend {
     public static final String ZINK_DIR_NAME = "karma-vulkan";
     private static volatile boolean configured = false;
     private static volatile boolean zinkActive = false;
+    private static volatile boolean needsOpaqueAlphaClear = false;
     private static volatile Path activeGameDir;
 
     private KarmaVulkanBackend() {}
@@ -56,7 +57,9 @@ public final class KarmaVulkanBackend {
         if (configured) return zinkActive;
         configured = true;
         activeGameDir = gameDir;
+        KarmaLogRateLimitFilter.installOnce();
         KarmaBetaConfig.loadClientIfNeeded(gameDir);
+        net.neoforged.neoforge.client.KarmaFpsDefaults.applyOnce(gameDir);
         if (!KarmaBetaConfig.isVulkanEnabled()) {
             return false;
         }
@@ -115,9 +118,23 @@ public final class KarmaVulkanBackend {
         String lower = glRenderer.toLowerCase(Locale.ROOT);
         if (lower.contains("zink")) {
             zinkActive = true;
+            String override = System.getProperty("karma.zink.opaqueClear");
+            if (override != null && !override.isBlank()) {
+                needsOpaqueAlphaClear = Boolean.parseBoolean(override);
+            } else {
+                int alphaBits = 0;
+                try {
+                    alphaBits = GL11.glGetInteger(GL11.GL_ALPHA_BITS);
+                } catch (Throwable ignored) {}
+                // Only run the per-frame alpha=1.0 clear when the WGL/Zink swapchain actually exposes an alpha channel.
+                // When alphaBits == 0, skipping avoids 4 synchronous GL gets + an emulated fullscreen pass every frame!
+                needsOpaqueAlphaClear = alphaBits > 0;
+                LOGGER.info("KarmaVulkanBackend: backbuffer alphaBits={}, opaqueAlphaClear={}", alphaBits, needsOpaqueAlphaClear);
+            }
             LOGGER.info("KarmaVulkanBackend: ACTIVE OpenGL-on-Vulkan renderer: {}", glRenderer);
         } else {
             zinkActive = false;
+            needsOpaqueAlphaClear = false;
             LOGGER.info("KarmaVulkanBackend: running native OpenGL renderer: {}", glRenderer);
         }
     }
@@ -136,7 +153,7 @@ public final class KarmaVulkanBackend {
      * translucent GUIs or overlays. RGB pixels are untouched via glColorMask(false,false,false,true).
      */
     public static void ensureOpaqueBackbuffer() {
-        if (!zinkActive) return;
+        if (!zinkActive || !needsOpaqueAlphaClear) return;
         try {
             int prevFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
             boolean prevScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
