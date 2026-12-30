@@ -104,9 +104,9 @@
          if (this.closed) {
 -            if (p_339648_ - this.closedListenerTime >= 15000L) {
 +            long elapsed = p_339648_ - this.closedListenerTime;
-+            if (elapsed >= 15000L) {
-+                LOGGER.info("Disconnecting {} due to closedListenerTimeout after {}ms",
-+                    this.playerProfile().getName(), elapsed);
++            if (elapsed >= KEEP_ALIVE_TIMEOUT_MS) {
++                LOGGER.info("Disconnecting {} due to closedListenerTimeout after {}ms (limit={}ms)",
++                    this.playerProfile().getName(), elapsed, KEEP_ALIVE_TIMEOUT_MS);
                  this.disconnect(TIMEOUT_DISCONNECTION_MESSAGE);
              }
  
