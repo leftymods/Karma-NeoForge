@@ -27,7 +27,25 @@
          this.data = data1;
          return data1.palette.idFor(p_63143_);
      }
-@@ -159,9 +_,14 @@
+@@ -149,19 +_,31 @@
+ 
+     @Override
+     public T get(int p_63088_, int p_63089_, int p_63090_) {
+-        return this.get(this.strategy.getIndex(p_63088_, p_63089_, p_63090_));
++        PalettedContainer.Data<T> data = this.data;
++        if (data.storage instanceof net.minecraft.util.ZeroBitStorage) {
++            return data.palette.valueFor(0);
++        }
++        return data.palette.valueFor(data.storage.get(this.strategy.getIndex(p_63088_, p_63089_, p_63090_)));
+     }
+ 
+     protected T get(int p_63086_) {
+         PalettedContainer.Data<T> data = this.data;
++        if (data.storage instanceof net.minecraft.util.ZeroBitStorage) {
++            return data.palette.valueFor(0);
++        }
+         return data.palette.valueFor(data.storage.get(p_63086_));
+     }
  
      @Override
      public void getAll(Consumer<T> p_196880_) {

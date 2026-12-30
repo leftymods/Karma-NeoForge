@@ -18,7 +18,7 @@
          int j = (p_184725_ + this.valuesPerLong - 1) / this.valuesPerLong;
          if (p_184726_ != null) {
              if (p_184726_.length != j) {
-@@ -264,9 +_,7 @@
+@@ -264,15 +_,17 @@
      }
  
      private int cellIndex(int p_184740_) {
@@ -29,3 +29,41 @@
      }
  
      @Override
+     public int getAndSet(int p_184731_, int p_184732_) {
+-        Validate.inclusiveBetween(0L, (long)(this.size - 1), (long)p_184731_);
+-        Validate.inclusiveBetween(0L, this.mask, (long)p_184732_);
++        if (p_184731_ < 0 || p_184731_ >= this.size) {
++            throw new IllegalArgumentException("Index " + p_184731_ + " out of bounds [0, " + (this.size - 1) + "]");
++        }
++        if ((p_184732_ & ~this.mask) != 0L) {
++            throw new IllegalArgumentException("Value " + p_184732_ + " out of bounds [0, " + this.mask + "]");
++        }
+         int i = this.cellIndex(p_184731_);
+         long j = this.data[i];
+         int k = (p_184731_ - i * this.valuesPerLong) * this.bits;
+@@ -283,8 +_,12 @@
+ 
+     @Override
+     public void set(int p_184742_, int p_184743_) {
+-        Validate.inclusiveBetween(0L, (long)(this.size - 1), (long)p_184742_);
+-        Validate.inclusiveBetween(0L, this.mask, (long)p_184743_);
++        if (p_184742_ < 0 || p_184742_ >= this.size) {
++            throw new IllegalArgumentException("Index " + p_184742_ + " out of bounds [0, " + (this.size - 1) + "]");
++        }
++        if ((p_184743_ & ~this.mask) != 0L) {
++            throw new IllegalArgumentException("Value " + p_184743_ + " out of bounds [0, " + this.mask + "]");
++        }
+         int i = this.cellIndex(p_184742_);
+         long j = this.data[i];
+         int k = (p_184742_ - i * this.valuesPerLong) * this.bits;
+@@ -293,7 +_,9 @@
+ 
+     @Override
+     public int get(int p_184729_) {
+-        Validate.inclusiveBetween(0L, (long)(this.size - 1), (long)p_184729_);
++        if (p_184729_ < 0 || p_184729_ >= this.size) {
++            throw new IllegalArgumentException("Index " + p_184729_ + " out of bounds [0, " + (this.size - 1) + "]");
++        }
+         int i = this.cellIndex(p_184729_);
+         long j = this.data[i];
+         int k = (p_184729_ - i * this.valuesPerLong) * this.bits;
