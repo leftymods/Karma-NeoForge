@@ -68,10 +68,11 @@ public final class KarmaLogRateLimitFilter extends AbstractFilter {
         boolean isHighVolumeInfo = level == Level.INFO && msg.contains("tacz_aero_compat");
         if (level == Level.INFO && !isHighVolumeInfo) return Result.NEUTRAL;
 
-        int cut = Math.min(msg.length(), 100);
+        int cut = Math.min(msg.length(), 140);
         int nl = msg.indexOf('\n');
         if (nl > 0 && nl < cut) cut = nl;
-        String key = (logger == null ? "" : logger) + '|' + level + '|' + msg.substring(0, cut);
+        String normalized = normalizeForKey(msg.substring(0, cut));
+        String key = (logger == null ? "" : logger) + '|' + level + '|' + normalized;
 
         long now = System.currentTimeMillis();
         if (buckets.size() > MAX_KEYS) {
@@ -85,5 +86,38 @@ public final class KarmaLogRateLimitFilter extends AbstractFilter {
         }
         int seen = b.count.incrementAndGet();
         return seen <= ALLOW_FIRST ? Result.NEUTRAL : Result.DENY;
+    }
+
+    /** Strips resource IDs (mod:path) and numbers so repetitive per-block/per-item errors collapse cleanly. */
+    private static String normalizeForKey(String s) {
+        StringBuilder out = new StringBuilder(s.length());
+        int i = 0;
+        int n = s.length();
+        while (i < n) {
+            char c = s.charAt(i);
+            if (Character.isDigit(c)) {
+                out.append('#');
+                while (i < n && (Character.isDigit(s.charAt(i)) || s.charAt(i) == '.')) i++;
+                continue;
+            }
+            if (c == ':' && out.length() > 0 && isIdChar(s.charAt(i - 1)) && i + 1 < n && isIdChar(s.charAt(i + 1))) {
+                // Trim preceding namespace token and skip following path token.
+                while (out.length() > 0 && isIdChar(out.charAt(out.length() - 1))) {
+                    out.setLength(out.length() - 1);
+                }
+                i++;
+                while (i < n && (isIdChar(s.charAt(i)) || s.charAt(i) == '/')) i++;
+                out.append("<id>");
+                continue;
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
+
+    private static boolean isIdChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
     }
 }

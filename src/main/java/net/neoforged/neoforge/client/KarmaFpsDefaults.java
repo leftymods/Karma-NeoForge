@@ -45,37 +45,8 @@ public final class KarmaFpsDefaults {
     private KarmaFpsDefaults() {}
 
     public static void applyOnce(Path gameDir) {
-        if (gameDir == null || !APPLIED.compareAndSet(false, true)) {
-            return;
-        }
-        Path marker = gameDir.resolve(MARKER);
-        if (Files.exists(marker)) {
-            return;
-        }
-
-        // Leave generous CPU headroom for Render thread, Server thread, Zink driver & GC.
-        int cpus = Math.max(2, Runtime.getRuntime().availableProcessors());
-        int minWorkers = 2;
-        int maxWorkers = Math.max(2, Math.min(4, cpus / 4));
-        boolean shadersEnabled = isIrisShadersEnabled(gameDir.resolve("config/iris.properties"));
-        boolean changed = false;
-        try {
-            changed |= tuneOptionsTxt(gameDir.resolve("options.txt"), shadersEnabled);
-            changed |= tuneIrisProperties(gameDir.resolve("config/iris.properties"));
-            changed |= tuneSodiumOptions(gameDir.resolve("config/sodium-options.json"), minWorkers, maxWorkers);
-            changed |= tuneFlywheelConfig(gameDir.resolve("config/flywheel-client.toml"), minWorkers, maxWorkers);
-
-            Files.createDirectories(gameDir);
-            Files.writeString(marker, "applied\n", StandardCharsets.UTF_8);
-            if (changed) {
-                LOGGER.info("Applied one-time Karma FPS v3 defaults (workers=[{}, {}], shaders={}) in {}",
-                        minWorkers, maxWorkers, shadersEnabled, gameDir);
-            } else {
-                LOGGER.info("Karma FPS v3 defaults marker written (no changes needed) in {}", gameDir);
-            }
-        } catch (IOException e) {
-            LOGGER.warn("Could not apply Karma FPS v3 defaults: {}", e.getMessage());
-        }
+        // Pure-code policy: do not modify user/mod settings (options.txt, sodium-options.json, iris.properties, flywheel-client.toml).
+        APPLIED.set(true);
     }
 
     private static boolean isIrisShadersEnabled(Path irisFile) {
