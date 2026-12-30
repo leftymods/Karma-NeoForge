@@ -29,3 +29,34 @@
      private final List<E> list;
      @Nullable
      private final E defaultValue;
+@@ -46,13 +_,13 @@
+ 
+     @Override
+     public E set(int p_122795_, E p_122796_) {
+-        Validate.notNull(p_122796_);
++        java.util.Objects.requireNonNull(p_122796_);
+         return this.list.set(p_122795_, p_122796_);
+     }
+ 
+     @Override
+     public void add(int p_122787_, E p_122788_) {
+-        Validate.notNull(p_122788_);
++        java.util.Objects.requireNonNull(p_122788_);
+         this.list.add(p_122787_, p_122788_);
+     }
+ 
+@@ -69,10 +_,11 @@
+     @Override
+     public void clear() {
+         if (this.defaultValue == null) {
+-            super.clear();
++            this.modCount++;
++            this.list.clear();
+         } else {
+-            for (int i = 0; i < this.size(); i++) {
+-                this.set(i, this.defaultValue);
++            for (int i = 0, n = this.list.size(); i < n; i++) {
++                this.list.set(i, this.defaultValue);
+             }
+         }
+     }
