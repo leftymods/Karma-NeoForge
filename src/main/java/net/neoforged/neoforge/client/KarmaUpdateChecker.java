@@ -205,9 +205,19 @@ public final class KarmaUpdateChecker {
                     }
                     Path installLog = updates.resolve("install-" + newVer + ".log");
                     Path javaBin = KarmaClientDefaults.installedJavaExecutable(gameDir);
+                    if (javaBin != null) {
+                        // Prefer console java.exe over javaw.exe so stdout/stderr and exit codes work cleanly.
+                        Path consoleJava = javaBin.resolveSibling("java.exe");
+                        if (Files.isRegularFile(consoleJava)) {
+                            javaBin = consoleJava;
+                        }
+                    }
                     if (javaBin == null || !Files.isRegularFile(javaBin)) {
                         javaBin = Path.of(System.getProperty("java.home"), "bin",
-                                java.io.File.separatorChar == '\\' ? "javaw.exe" : "java");
+                                java.io.File.separatorChar == '\\' ? "java.exe" : "java");
+                    }
+                    if (!Files.isRegularFile(javaBin)) {
+                        javaBin = Path.of(System.getProperty("java.home"), "bin", "javaw.exe");
                     }
                     if (!Files.isRegularFile(javaBin)) {
                         javaBin = Path.of(System.getProperty("java.home"), "bin", "java");
@@ -223,27 +233,33 @@ public final class KarmaUpdateChecker {
                         sb.append("$pidToWait=").append(ProcessHandle.current().pid()).append("\n");
                         sb.append("$log='").append(esc(installLog.toAbsolutePath().toString())).append("'\n");
                         sb.append("try {\n");
+                        sb.append("  ('PENDING pid=' + $pidToWait + ' ' + (Get-Date -Format o)) | Out-File -LiteralPath $log -Encoding UTF8\n");
                         sb.append("  Wait-Process -Id $pidToWait -ErrorAction SilentlyContinue\n");
-                        sb.append("  Start-Sleep -Milliseconds 1000\n");
-                        sb.append("  ('START ' + (Get-Date -Format o)) | Out-File -LiteralPath $log -Encoding UTF8\n");
-                        sb.append("  $p = Start-Process -FilePath '").append(esc(finalJava.toString()))
-                                .append("' -ArgumentList @('-jar','").append(esc(absInst.toString()))
-                                .append("','--install-client','").append(esc(absGameDir.toString()))
-                                .append("') -WorkingDirectory '").append(esc(absGameDir.toString()))
-                                .append("' -Wait -PassThru -NoNewWindow -RedirectStandardOutput ($log + '.out') -RedirectStandardError ($log + '.err')\n");
-                        sb.append("  ('EXIT ' + $p.ExitCode + ' ' + (Get-Date -Format o)) | Add-Content -LiteralPath $log -Encoding UTF8\n");
-                        sb.append("  if ($p.ExitCode -eq 0) {\n");
+                        sb.append("  Start-Sleep -Milliseconds 1200\n");
+                        sb.append("  ('START ' + (Get-Date -Format o)) | Add-Content -LiteralPath $log -Encoding UTF8\n");
+                        sb.append("  Set-Location -LiteralPath '").append(esc(absGameDir.toString())).append("'\n");
+                        sb.append("  & '").append(esc(finalJava.toString()))
+                                .append("' -jar '").append(esc(absInst.toString()))
+                                .append("' --install-client '").append(esc(absGameDir.toString()))
+                                .append("' 1> ($log + '.out') 2> ($log + '.err')\n");
+                        sb.append("  $code = $LASTEXITCODE\n");
+                        sb.append("  ('EXIT ' + $code + ' ' + (Get-Date -Format o)) | Add-Content -LiteralPath $log -Encoding UTF8\n");
+                        sb.append("  if ($code -eq 0) {\n");
                         sb.append("    try { Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('Karma NeoForge ").append(esc(newVer)).append(" установлен! Можно запускать игру.','Karma NeoForge') | Out-Null } catch {}\n");
                         sb.append("  } else {\n");
-                        sb.append("    try { Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('Ошибка установки Karma NeoForge ").append(esc(newVer)).append(". См. karma-updates/install-").append(esc(newVer)).append(".log','Karma NeoForge') | Out-Null } catch {}\n");
+                        sb.append("    try { Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('Ошибка установки Karma NeoForge ").append(esc(newVer)).append(" (код ' + $code + '). См. karma-updates/install-").append(esc(newVer)).append(".log','Karma NeoForge') | Out-Null } catch {}\n");
                         sb.append("  }\n");
                         sb.append("} catch { ('ERROR ' + $_.Exception.Message) | Add-Content -LiteralPath $log -Encoding UTF8 }\n");
                         Files.writeString(ps1, sb.toString(), StandardCharsets.UTF_8);
-                        new ProcessBuilder("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", ps1.toAbsolutePath().toString())
+                        // Launch via cmd start /B so the installer helper survives JVM exit on Windows.
+                        new ProcessBuilder("cmd.exe", "/c", "start", "", "/B",
+                                "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                "-WindowStyle", "Hidden", "-File", ps1.toAbsolutePath().toString())
                                 .directory(absGameDir.toFile())
                                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                                 .start();
+                        LOGGER.info("Launched detached TLauncher installer script: {} (java={})", ps1, finalJava);
                     } else {
                         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                             try {
