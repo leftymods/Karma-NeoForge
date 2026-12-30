@@ -212,19 +212,52 @@ public final class KarmaUpdateChecker {
                     if (!Files.isRegularFile(javaBin)) {
                         javaBin = Path.of(System.getProperty("java.home"), "bin", "java");
                     }
-                    Path finalJava = javaBin;
-                    Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                        try {
-                            new ProcessBuilder(finalJava.toString(), "-jar", finalInst.toString(),
-                                    "--install-client", gameDir.toAbsolutePath().normalize().toString())
-                                    .directory(gameDir.toFile())
-                                    .redirectErrorStream(true)
-                                    .redirectOutput(installLog.toFile())
-                                    .start();
-                        } catch (Exception ex) {
-                            LOGGER.warn("Failed to launch installer on exit: {}", ex.toString());
-                        }
-                    }, "karma-client-installer"));
+                    Path finalJava = javaBin.toAbsolutePath().normalize();
+                    Path absGameDir = gameDir.toAbsolutePath().normalize();
+                    Path absInst = finalInst.toAbsolutePath().normalize();
+                    boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+                    if (windows) {
+                        Path ps1 = updates.resolve("install-karma-" + newVer + ".ps1");
+                        StringBuilder sb = new StringBuilder();
+                        sb.append("$ErrorActionPreference='Continue'\n");
+                        sb.append("$pidToWait=").append(ProcessHandle.current().pid()).append("\n");
+                        sb.append("$log='").append(esc(installLog.toAbsolutePath().toString())).append("'\n");
+                        sb.append("try {\n");
+                        sb.append("  Wait-Process -Id $pidToWait -ErrorAction SilentlyContinue\n");
+                        sb.append("  Start-Sleep -Milliseconds 1000\n");
+                        sb.append("  ('START ' + (Get-Date -Format o)) | Out-File -LiteralPath $log -Encoding UTF8\n");
+                        sb.append("  $p = Start-Process -FilePath '").append(esc(finalJava.toString()))
+                                .append("' -ArgumentList @('-jar','").append(esc(absInst.toString()))
+                                .append("','--install-client','").append(esc(absGameDir.toString()))
+                                .append("') -WorkingDirectory '").append(esc(absGameDir.toString()))
+                                .append("' -Wait -PassThru -NoNewWindow -RedirectStandardOutput ($log + '.out') -RedirectStandardError ($log + '.err')\n");
+                        sb.append("  ('EXIT ' + $p.ExitCode + ' ' + (Get-Date -Format o)) | Add-Content -LiteralPath $log -Encoding UTF8\n");
+                        sb.append("  if ($p.ExitCode -eq 0) {\n");
+                        sb.append("    try { Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('Karma NeoForge ").append(esc(newVer)).append(" установлен! Можно запускать игру.','Karma NeoForge') | Out-Null } catch {}\n");
+                        sb.append("  } else {\n");
+                        sb.append("    try { Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('Ошибка установки Karma NeoForge ").append(esc(newVer)).append(". См. karma-updates/install-").append(esc(newVer)).append(".log','Karma NeoForge') | Out-Null } catch {}\n");
+                        sb.append("  }\n");
+                        sb.append("} catch { ('ERROR ' + $_.Exception.Message) | Add-Content -LiteralPath $log -Encoding UTF8 }\n");
+                        Files.writeString(ps1, sb.toString(), StandardCharsets.UTF_8);
+                        new ProcessBuilder("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", ps1.toAbsolutePath().toString())
+                                .directory(absGameDir.toFile())
+                                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                                .start();
+                    } else {
+                        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                            try {
+                                new ProcessBuilder(finalJava.toString(), "-jar", absInst.toString(),
+                                        "--install-client", absGameDir.toString())
+                                        .directory(absGameDir.toFile())
+                                        .redirectErrorStream(true)
+                                        .redirectOutput(installLog.toFile())
+                                        .start();
+                            } catch (Exception ex) {
+                                LOGGER.warn("Failed to launch installer on exit: {}", ex.toString());
+                            }
+                        }, "karma-client-installer"));
+                    }
                     PROGRESS.set(new Progress("ready", "Обновление готово", 1f));
                     RESULT.set(r.withStatus(Status.READY, "Обновление загружено"));
                     LOGGER.info("Karma update {} ready for standard/TLauncher install on exit: {}", newVer, finalInst);

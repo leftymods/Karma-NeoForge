@@ -189,6 +189,8 @@ public final class KarmaClientDefaults {
 
     private static void ensureKarmaJdk(Path gameDir, Path patchJson, String version) {
         try {
+            if (gameDir == null) return;
+            gameDir = gameDir.toAbsolutePath().normalize();
             if (!KarmaVulkanBackend.isWindows()) return;
             KarmaBetaConfig.loadClientIfNeeded(gameDir);
             if (!KarmaBetaConfig.isCustomJavaEnabled()) return;
@@ -283,8 +285,11 @@ public final class KarmaClientDefaults {
     }
 
     private static boolean installJdkZip(Path zipFile, Path jdkRoot, Path target, Path marker) throws IOException {
+        jdkRoot = jdkRoot.toAbsolutePath().normalize();
+        target = target.toAbsolutePath().normalize();
+        marker = marker.toAbsolutePath().normalize();
         Files.createDirectories(jdkRoot);
-        Path staging = Files.createTempDirectory(jdkRoot, KARMA_JDK_DIR_NAME + ".tmp-");
+        Path staging = Files.createTempDirectory(jdkRoot, KARMA_JDK_DIR_NAME + ".tmp-").toAbsolutePath().normalize();
         Path backup = null;
         try {
             extractJdkZip(zipFile, staging);
@@ -354,8 +359,9 @@ public final class KarmaClientDefaults {
                     name = name.substring(prefix.length());
                 }
                 if (name.isEmpty()) continue;
-                Path out = staging.resolve(name).normalize();
-                if (!out.startsWith(staging)) {
+                Path baseDir = staging.toAbsolutePath().normalize();
+                Path out = baseDir.resolve(name).toAbsolutePath().normalize();
+                if (!out.startsWith(baseDir)) {
                     throw new IOException("Unsafe path in Karma JDK archive: " + e.getName());
                 }
                 if (e.isDirectory()) {
