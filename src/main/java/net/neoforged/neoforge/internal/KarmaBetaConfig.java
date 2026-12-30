@@ -20,7 +20,7 @@ import org.slf4j.LoggerFactory;
 public final class KarmaBetaConfig {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaBetaConfig.class);
     public static final String FILE_NAME = "karma-experimental.properties";
-    private static final String DEFAULT_MARKER = ".karma-defaults-v3";
+    private static final String DEFAULT_MARKER = ".karma-defaults-v4";
     private static final String KEY_BETA = "betaFeaturesEnabled";
     private static final String KEY_HIDE_NOTICE = "hideBetaNotice";
     private static final String KEY_CUSTOM_JAVA = "customJavaEnabled";
@@ -32,7 +32,7 @@ public final class KarmaBetaConfig {
     private static volatile boolean betaEnabled = false;
     private static volatile boolean hideNotice = false;
     private static volatile boolean customJavaEnabled = true;
-    private static volatile boolean vulkanEnabled = true;
+    private static volatile boolean vulkanEnabled = false;
     private static volatile boolean ferriteModeEnabled = true;
     private static volatile Path activeFile;
 
@@ -73,15 +73,15 @@ public final class KarmaBetaConfig {
             betaEnabled = Boolean.parseBoolean(props.getProperty(KEY_BETA, "false"));
             hideNotice = Boolean.parseBoolean(props.getProperty(KEY_HIDE_NOTICE, "false"));
             customJavaEnabled = Boolean.parseBoolean(props.getProperty(KEY_CUSTOM_JAVA, "true"));
-            vulkanEnabled = Boolean.parseBoolean(props.getProperty(KEY_VULKAN, "true"));
+            vulkanEnabled = Boolean.parseBoolean(props.getProperty(KEY_VULKAN, "false"));
             ferriteModeEnabled = Boolean.parseBoolean(props.getProperty(KEY_FERRITE, "true"));
             if (marker == null || !Files.exists(marker)) {
-                // One-time migration: turn on Vulkan/Zink, Rust runtime and Ferrite mode by default
-                // for existing installations while preserving betaFeaturesEnabled/hideBetaNotice.
+                // One-time migration (v4): keep native OpenGL as the default (Vulkan/Zink is opt-in),
+                // while enabling customJavaEnabled and ferriteModeEnabled by default.
                 customJavaEnabled = true;
                 ferriteModeEnabled = true;
                 if (!isServer) {
-                    vulkanEnabled = true;
+                    vulkanEnabled = false;
                 }
                 migrated = true;
                 save(file, isServer);
@@ -90,7 +90,7 @@ public final class KarmaBetaConfig {
             betaEnabled = false;
             hideNotice = false;
             customJavaEnabled = true;
-            vulkanEnabled = true;
+            vulkanEnabled = false;
             ferriteModeEnabled = true;
             save(file, isServer);
         }
@@ -98,13 +98,13 @@ public final class KarmaBetaConfig {
         if (marker != null && !Files.exists(marker)) {
             try {
                 Files.createDirectories(marker.getParent());
-                Files.writeString(marker, "v3\n", StandardCharsets.UTF_8);
+                Files.writeString(marker, "v4\n", StandardCharsets.UTF_8);
             } catch (IOException e) {
                 LOGGER.warn("Failed to write {}: {}", marker, e.getMessage());
             }
         }
         if (migrated) {
-            LOGGER.info("Migrated {} to enable customJavaEnabled, vulkanEnabled and ferriteModeEnabled by default", file.getFileName());
+            LOGGER.info("Migrated {} to native OpenGL default (vulkanEnabled=false, customJavaEnabled=true, ferriteModeEnabled=true)", file.getFileName());
         }
         LOGGER.info("Loaded {} (betaFeaturesEnabled={}, hideBetaNotice={}, customJavaEnabled={}, vulkanEnabled={}, ferriteModeEnabled={})",
                 file.getFileName(), betaEnabled, hideNotice, customJavaEnabled, vulkanEnabled, ferriteModeEnabled);

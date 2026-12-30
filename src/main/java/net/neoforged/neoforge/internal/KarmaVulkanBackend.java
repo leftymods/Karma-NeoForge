@@ -14,9 +14,9 @@ import org.slf4j.LoggerFactory;
 /**
  * OpenGL -> Vulkan bridge powered by Mesa3D Zink on Windows.
  * All Minecraft 1.21.1 mods keep calling standard OpenGL/LWJGL APIs while Zink
- * translates them to Vulkan 1.x/1.4 transparently. Enabled by default on Windows
- * when Vulkan and the Zink runtime are available; controlled by vulkanEnabled in
- * config/karma-experimental.properties.
+ * translates them to Vulkan 1.x/1.4 transparently. Opt-in on Windows when Vulkan
+ * and the Zink runtime are available; controlled by vulkanEnabled in
+ * config/karma-experimental.properties (defaults to false / native OpenGL).
  */
 public final class KarmaVulkanBackend {
     private static final Logger LOGGER = LoggerFactory.getLogger(KarmaVulkanBackend.class);
