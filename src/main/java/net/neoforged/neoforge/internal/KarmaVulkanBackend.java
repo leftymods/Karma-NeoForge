@@ -24,6 +24,7 @@ public final class KarmaVulkanBackend {
     private static volatile boolean configured = false;
     private static volatile boolean zinkActive = false;
     private static volatile boolean needsOpaqueAlphaClear = false;
+    private static volatile boolean forceOpaqueAlways = false;
     private static volatile Path activeGameDir;
 
     private KarmaVulkanBackend() {}
@@ -120,7 +121,8 @@ public final class KarmaVulkanBackend {
             zinkActive = true;
             String override = System.getProperty("karma.zink.opaqueClear");
             if (override != null && !override.isBlank()) {
-                needsOpaqueAlphaClear = Boolean.parseBoolean(override);
+                forceOpaqueAlways = Boolean.parseBoolean(override);
+                needsOpaqueAlphaClear = forceOpaqueAlways;
             } else {
                 int alphaBits = 0;
                 try {
@@ -154,6 +156,15 @@ public final class KarmaVulkanBackend {
      */
     public static void ensureOpaqueBackbuffer() {
         if (!zinkActive || !needsOpaqueAlphaClear) return;
+        // During normal 3D gameplay (no Screen open), MC draws an opaque world/sky across the full viewport;
+        // desktop alpha bleed only occurs on translucent GUI/overlay screens. Skip the 4 synchronous glGet*
+        // stalls + emulated alpha-only glClear every frame unless a Screen is open or explicitly forced.
+        if (!forceOpaqueAlways) {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc != null && mc.level != null && mc.screen == null) {
+                return;
+            }
+        }
         try {
             int prevFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
             boolean prevScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);

@@ -5,7 +5,7 @@
      public static final float MIN_CHUNKS_PER_TICK = 0.01F;
      public static final float MAX_CHUNKS_PER_TICK = 64.0F;
 -    private static final float START_CHUNKS_PER_TICK = 9.0F;
-+    private static final float START_CHUNKS_PER_TICK = 6.0F;
++    private static final float START_CHUNKS_PER_TICK = 12.0F;
      private static final int MAX_UNACKNOWLEDGED_BATCHES = 10;
      private final LongSet pendingChunks = new LongOpenHashSet();
      private final boolean memoryConnection;
@@ -13,7 +13,7 @@
 +    private it.unimi.dsi.fastutil.longs.LongHeapPriorityQueue sendOrder;
 +    private ChunkPos sendCenter;
 +    private int sendLimit = (int)MAX_CHUNKS_PER_TICK;
-+    private static final long SEND_TARGET_NANOS = 3_000_000L;
++    private static final long SEND_TARGET_NANOS = 6_000_000L;
 +    private float desiredChunksPerTick = START_CHUNKS_PER_TICK;
      private float batchQuota;
      private int unacknowledgedBatches;
@@ -152,9 +152,9 @@
 -
 -        this.maxUnacknowledgedBatches = 10;
 +        this.unacknowledgedBatches--;
-+        float ceiling = this.memoryConnection ? 16.0F : 12.0F;
++        float ceiling = this.memoryConnection ? MAX_CHUNKS_PER_TICK : 32.0F;
 +        this.desiredChunksPerTick = Float.isNaN(p_294462_) ? MIN_CHUNKS_PER_TICK : Mth.clamp(p_294462_, MIN_CHUNKS_PER_TICK, ceiling);
-+        this.maxUnacknowledgedBatches = this.memoryConnection ? MAX_UNACKNOWLEDGED_BATCHES : 3;
++        this.maxUnacknowledgedBatches = this.memoryConnection ? MAX_UNACKNOWLEDGED_BATCHES : 8;
      }
  
      public boolean isPending(long p_296128_) {

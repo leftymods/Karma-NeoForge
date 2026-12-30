@@ -40,7 +40,9 @@ public final class KarmaLogRateLimitFilter extends AbstractFilter {
         if (!INSTALLED.compareAndSet(false, true)) return;
         try {
             if (LogManager.getContext(false) instanceof LoggerContext ctx) {
-                ctx.getConfiguration().getRootLogger().addFilter(new KarmaLogRateLimitFilter());
+                // Attach at Configuration level (NOT only RootLogger) so child/mod loggers
+                // (Moonlight, BlockStateModelLoader, apotheosis, LootDataType, copycats) are filtered too.
+                ctx.getConfiguration().addFilter(new KarmaLogRateLimitFilter());
                 ctx.updateLoggers();
             }
         } catch (Throwable ignored) {

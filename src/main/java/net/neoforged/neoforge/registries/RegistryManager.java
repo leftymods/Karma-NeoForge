@@ -169,6 +169,24 @@ public class RegistryManager {
         ResourceKey<? extends Registry<T>> registryKey = registry.key();
         Registry<T> backup = snapshot.getFullBackup();
 
+        if (backup == null && snapshot.getAliases().isEmpty()) {
+            // Fast path: when client & server have identical registries and IDs, skip unfreeze/clear/re-register/freeze.
+            var ids = snapshot.getIds();
+            if (ids.size() == registry.size()) {
+                boolean allMatch = true;
+                for (var entry : ids.int2ObjectEntrySet()) {
+                    ResourceKey<T> key = ResourceKey.create(registryKey, entry.getValue());
+                    if (registry.getId(key) != entry.getIntKey()) {
+                        allMatch = false;
+                        break;
+                    }
+                }
+                if (allMatch) {
+                    return;
+                }
+            }
+        }
+
         forgeRegistry.unfreeze();
 
         if (backup == null) {

@@ -9,7 +9,7 @@
          return this.cubeInFrustum(p_113030_.minX, p_113030_.minY, p_113030_.minZ, p_113030_.maxX, p_113030_.maxY, p_113030_.maxZ);
      }
  
-@@ -81,5 +_,28 @@
+@@ -81,5 +_,30 @@
          float f4 = (float)(p_113011_ - this.camY);
          float f5 = (float)(p_113012_ - this.camZ);
          return this.intersection.testAab(f, f1, f2, f3, f4, f5);
@@ -31,9 +31,11 @@
 +        out24[20] = m03 - m02; out24[21] = m13 - m12; out24[22] = m23 - m22; out24[23] = m33 - m32;
 +    }
 +
++    private static final ThreadLocal<float[]> SCRATCH_PLANES = ThreadLocal.withInitial(() -> new float[24]);
++
 +    /** Batch-culls camera-relative AABBs (6 floats each) using Rust zero-copy JNI when active. */
 +    public int cullBatch(float[] boxes, byte[] out, int count) {
-+        float[] planes = new float[24];
++        float[] planes = SCRATCH_PLANES.get();
 +        this.extractPlanes(planes);
 +        return net.neoforged.neoforge.internal.KarmaRustRuntime.frustumCullBatch(boxes, planes, out, count);
      }

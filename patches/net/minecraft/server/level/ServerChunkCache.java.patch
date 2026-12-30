@@ -75,15 +75,16 @@
                  int k = this.level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING);
                  boolean flag = this.level.getLevelData().getGameTime() % 400L == 0L;
  
+-                for (ServerChunkCache.ChunkAndHolder serverchunkcache$chunkandholder : list) {
 +                boolean serverOverloaded = this.level.getServer().isTickOverBudget(36_000_000L) || this.level.getServer().isServerOverloaded();
 +                boolean allowSpawningThisTick = naturalspawner$spawnstate != null && (!serverOverloaded || evenTick);
 +                boolean skipRandomTicks = serverOverloaded && this.level.getServer().isTickOverBudget(40_000_000L);
-+                int chunkIter = 0;
-                 for (ServerChunkCache.ChunkAndHolder serverchunkcache$chunkandholder : list) {
-+                    if (!skipRandomTicks && (chunkIter++ & 31) == 31 && this.level.getServer().isTickOverBudget(40_000_000L)) {
++                for (int idx = 0, size = list.size(); idx < size; idx++) {
++                    if (!skipRandomTicks && (idx & 31) == 31 && this.level.getServer().isTickOverBudget(40_000_000L)) {
 +                        skipRandomTicks = true;
 +                        allowSpawningThisTick = false;
 +                    }
++                    ServerChunkCache.ChunkAndHolder serverchunkcache$chunkandholder = list.get(idx);
                      LevelChunk levelchunk1 = serverchunkcache$chunkandholder.chunk;
                      ChunkPos chunkpos = levelchunk1.getPos();
 -                    if (this.level.isNaturalSpawningAllowed(chunkpos) && this.chunkMap.anyPlayerCloseEnoughForSpawning(chunkpos)) {

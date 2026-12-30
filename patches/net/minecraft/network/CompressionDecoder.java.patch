@@ -1,0 +1,49 @@
+--- a/net/minecraft/network/CompressionDecoder.java
++++ b/net/minecraft/network/CompressionDecoder.java
+@@ -39,26 +_,34 @@
+                     }
+                 }
+ 
+-                this.setupInflaterInput(p_129442_);
+-                ByteBuf bytebuf = this.inflate(p_129441_, i);
+-                this.inflater.reset();
++                ByteBuf scratch = null;
++                ByteBuf bytebuf;
++                try {
++                    scratch = this.setupInflaterInput(p_129441_, p_129442_);
++                    bytebuf = this.inflate(p_129441_, i);
++                } finally {
++                    this.inflater.reset();
++                    if (scratch != null) {
++                        scratch.release();
++                    }
++                }
+                 p_129443_.add(bytebuf);
+             }
+         }
+     }
+ 
+-    private void setupInflaterInput(ByteBuf p_296004_) {
+-        ByteBuffer bytebuffer;
++    private ByteBuf setupInflaterInput(ChannelHandlerContext ctx, ByteBuf p_296004_) {
+         if (p_296004_.nioBufferCount() > 0) {
+-            bytebuffer = p_296004_.nioBuffer();
++            ByteBuffer bytebuffer = p_296004_.nioBuffer();
+             p_296004_.skipBytes(p_296004_.readableBytes());
+-        } else {
+-            bytebuffer = ByteBuffer.allocateDirect(p_296004_.readableBytes());
+-            p_296004_.readBytes(bytebuffer);
+-            bytebuffer.flip();
++            this.inflater.setInput(bytebuffer);
++            return null;
+         }
+-
+-        this.inflater.setInput(bytebuffer);
++        int len = p_296004_.readableBytes();
++        ByteBuf scratch = ctx.alloc().directBuffer(len);
++        p_296004_.readBytes(scratch, len);
++        this.inflater.setInput(scratch.internalNioBuffer(0, len));
++        return scratch;
+     }
+ 
+     private ByteBuf inflate(ChannelHandlerContext p_295791_, int p_295281_) throws DataFormatException {

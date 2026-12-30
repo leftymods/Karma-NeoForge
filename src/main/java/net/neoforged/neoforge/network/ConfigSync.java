@@ -7,10 +7,11 @@ package net.neoforged.neoforge.network;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Collectors;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
 import net.neoforged.fml.config.ConfigTracker;
 import net.neoforged.fml.config.ModConfig;
@@ -20,20 +21,31 @@ import org.jetbrains.annotations.ApiStatus;
 
 @ApiStatus.Internal
 public final class ConfigSync {
+    private record CachedConfig(long size, long mtimeMs, byte[] bytes) {}
+
+    private static final ConcurrentHashMap<String, CachedConfig> CACHE = new ConcurrentHashMap<>();
+
     private ConfigSync() {}
 
     public static List<ConfigFilePayload> syncConfigs() {
-        final Map<String, byte[]> configData = ModConfigs.getConfigSet(ModConfig.Type.SERVER).stream().collect(Collectors.toMap(ModConfig::getFileName, mc -> {
+        return ModConfigs.getConfigSet(ModConfig.Type.SERVER).stream().map(mc -> {
+            String fileName = mc.getFileName();
+            Path path = mc.getFullPath();
             try {
-                return Files.readAllBytes(mc.getFullPath());
+                long size = Files.size(path);
+                FileTime ft = Files.getLastModifiedTime(path);
+                long mtime = ft.toMillis();
+                CachedConfig cached = CACHE.get(fileName);
+                if (cached != null && cached.size == size && cached.mtimeMs == mtime) {
+                    return new ConfigFilePayload(fileName, cached.bytes);
+                }
+                byte[] bytes = Files.readAllBytes(path);
+                CACHE.put(fileName, new CachedConfig(size, mtime, bytes));
+                return new ConfigFilePayload(fileName, bytes);
             } catch (IOException e) {
                 throw new RuntimeException(e);
             }
-        }));
-
-        return configData.entrySet().stream()
-                .map(e -> new ConfigFilePayload(e.getKey(), e.getValue()))
-                .toList();
+        }).toList();
     }
 
     public static void receiveSyncedConfig(final byte[] contents, final String fileName) {
