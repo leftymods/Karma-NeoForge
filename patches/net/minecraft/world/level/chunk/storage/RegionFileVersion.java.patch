@@ -1,6 +1,19 @@
 --- a/net/minecraft/world/level/chunk/storage/RegionFileVersion.java
 +++ b/net/minecraft/world/level/chunk/storage/RegionFileVersion.java
-@@ -53,7 +_,8 @@
+@@ -48,12 +_,21 @@
+             p_321471_ -> new BufferedOutputStream(new LZ4BlockOutputStream(p_321471_))
+         )
+     );
++    public static final RegionFileVersion VERSION_ZSTD = register(
++        new RegionFileVersion(
++            5,
++            "zstd",
++            in -> new FastBufferedInputStream(new com.github.luben.zstd.ZstdInputStream(in)),
++            out -> new BufferedOutputStream(new com.github.luben.zstd.ZstdOutputStream(out, 3))
++        )
++    );
+     public static final RegionFileVersion VERSION_CUSTOM = register(new RegionFileVersion(127, null, p_323443_ -> {
+         throw new UnsupportedOperationException();
      }, p_323444_ -> {
          throw new UnsupportedOperationException();
      }));
