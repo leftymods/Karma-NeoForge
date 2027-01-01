@@ -8,6 +8,42 @@
          ChunkPos chunkpos = new ChunkPos(p_188234_.getInt("xPos"), p_188234_.getInt("zPos"));
          if (!Objects.equals(p_188233_, chunkpos)) {
              LOGGER.error("Chunk file at {} is in the wrong location; relocating. (Expected {}, got {})", p_188233_, p_188233_, chunkpos);
+@@ -105,6 +_,7 @@
+             CompoundTag compoundtag = listtag.getCompound(j);
+             int k = compoundtag.getByte("Y");
+             int l = p_188231_.getSectionIndexFromSectionY(k);
++            SectionPos sectionpos = null;
+             if (l >= 0 && l < alevelchunksection.length) {
+                 PalettedContainer<BlockState> palettedcontainer;
+                 if (compoundtag.contains("block_states", 10)) {
+@@ -130,7 +_,7 @@
+ 
+                 LevelChunkSection levelchunksection = new LevelChunkSection(palettedcontainer, palettedcontainerro);
+                 alevelchunksection[l] = levelchunksection;
+-                SectionPos sectionpos = SectionPos.of(p_188233_, k);
++                sectionpos = SectionPos.of(p_188233_, k);
+                 p_188232_.checkConsistencyWithBlocks(sectionpos, levelchunksection);
+             }
+ 
+@@ -142,12 +_,16 @@
+                     flag2 = true;
+                 }
+ 
++                if (sectionpos == null) {
++                    sectionpos = SectionPos.of(p_188233_, k);
++                }
++
+                 if (flag3) {
+-                    levellightengine.queueSectionData(LightLayer.BLOCK, SectionPos.of(p_188233_, k), new DataLayer(compoundtag.getByteArray("BlockLight")));
++                    levellightengine.queueSectionData(LightLayer.BLOCK, sectionpos, new DataLayer(compoundtag.getByteArray("BlockLight")));
+                 }
+ 
+                 if (flag4) {
+-                    levellightengine.queueSectionData(LightLayer.SKY, SectionPos.of(p_188233_, k), new DataLayer(compoundtag.getByteArray("SkyLight")));
++                    levellightengine.queueSectionData(LightLayer.SKY, sectionpos, new DataLayer(compoundtag.getByteArray("SkyLight")));
+                 }
+             }
+         }
 @@ -183,6 +_,8 @@
                  postLoadChunk(p_188231_, p_188234_),
                  blendingdata
@@ -42,7 +78,7 @@
              return new ImposterProtoChunk((LevelChunk)chunkaccess, false);
          } else {
              ProtoChunk protochunk1 = (ProtoChunk)chunkaccess;
-@@ -264,11 +_,15 @@
+@@ -264,18 +_,33 @@
                  protochunk1.setCarvingMask(generationstep$carving, new CarvingMask(compoundtag4.getLongArray(s1), chunkaccess.getMinBuildHeight()));
              }
  
@@ -58,6 +94,25 @@
          LOGGER.error("Recoverable errors when loading section [{}, {}, {}]: {}", p_188240_.x, p_188241_, p_188240_.z, p_188242_);
      }
  
++    private record CachedBiomeCodec(Registry<Biome> registry, Codec<PalettedContainerRO<Holder<Biome>>> codec) {
++    }
++
++    private static volatile CachedBiomeCodec CACHED_BIOME_CODEC;
++
+     private static Codec<PalettedContainerRO<Holder<Biome>>> makeBiomeCodec(Registry<Biome> p_188261_) {
+-        return PalettedContainer.codecRO(
++        CachedBiomeCodec cached = CACHED_BIOME_CODEC;
++        if (cached != null && cached.registry() == p_188261_) {
++            return cached.codec();
++        }
++        Codec<PalettedContainerRO<Holder<Biome>>> codec = PalettedContainer.codecRO(
+             p_188261_.asHolderIdMap(), p_188261_.holderByNameCodec(), PalettedContainer.Strategy.SECTION_BIOMES, p_188261_.getHolderOrThrow(Biomes.PLAINS)
+         );
++        CACHED_BIOME_CODEC = new CachedBiomeCodec(p_188261_, codec);
++        return codec;
+     }
+ 
+     public static CompoundTag write(ServerLevel p_63455_, ChunkAccess p_63456_) {
 @@ -374,17 +_,28 @@
  
              compoundtag.put("CarvingMasks", compoundtag4);
