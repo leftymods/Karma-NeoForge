@@ -67,7 +67,7 @@ public final class KarmaQuicTransport {
     private static final long INITIAL_MAX_STREAM_DATA = 4L * 1024L * 1024L;    // 4 MiB per-stream window
     private static final long INITIAL_MAX_STREAMS = 100L;
     private static final long INITIAL_CWND_PACKETS = Long.parseLong(System.getProperty("karma.quic.initialCwnd", "32"));
-    private static final long MAX_ACK_DELAY_MS = Long.parseLong(System.getProperty("karma.quic.maxAckDelayMs", "10"));
+    private static final long MAX_ACK_DELAY_MS = Long.parseLong(System.getProperty("karma.quic.maxAckDelayMs", "2"));
     private static final int ACK_DELAY_EXPONENT = 3;
     private static final int LOCAL_CID_LENGTH = 8;
     private static final int FLUSH_BYTES = Integer.getInteger("karma.quic.flushBytes", 0);
