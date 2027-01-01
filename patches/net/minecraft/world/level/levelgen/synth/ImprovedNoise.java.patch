@@ -62,3 +62,39 @@
          double d8 = Mth.smoothstep(p_164321_);
          double d9 = Mth.smoothstep(p_164324_);
          double d10 = Mth.smoothstep(p_164323_);
+@@ -104,20 +_,21 @@
+     }
+ 
+     private double sampleWithDerivative(int p_164326_, int p_164327_, int p_164328_, double p_164329_, double p_164330_, double p_164331_, double[] p_164332_) {
+-        int i = this.p(p_164326_);
+-        int j = this.p(p_164326_ + 1);
+-        int k = this.p(i + p_164327_);
+-        int l = this.p(i + p_164327_ + 1);
+-        int i1 = this.p(j + p_164327_);
+-        int j1 = this.p(j + p_164327_ + 1);
+-        int k1 = this.p(k + p_164328_);
+-        int l1 = this.p(i1 + p_164328_);
+-        int i2 = this.p(l + p_164328_);
+-        int j2 = this.p(j1 + p_164328_);
+-        int k2 = this.p(k + p_164328_ + 1);
+-        int l2 = this.p(i1 + p_164328_ + 1);
+-        int i3 = this.p(l + p_164328_ + 1);
+-        int j3 = this.p(j1 + p_164328_ + 1);
++        byte[] perm = this.p;
++        int i = perm[p_164326_ & 0xFF] & 0xFF;
++        int j = perm[(p_164326_ + 1) & 0xFF] & 0xFF;
++        int k = perm[(i + p_164327_) & 0xFF] & 0xFF;
++        int l = perm[(i + p_164327_ + 1) & 0xFF] & 0xFF;
++        int i1 = perm[(j + p_164327_) & 0xFF] & 0xFF;
++        int j1 = perm[(j + p_164327_ + 1) & 0xFF] & 0xFF;
++        int k1 = perm[(k + p_164328_) & 0xFF] & 0xFF;
++        int l1 = perm[(i1 + p_164328_) & 0xFF] & 0xFF;
++        int i2 = perm[(l + p_164328_) & 0xFF] & 0xFF;
++        int j2 = perm[(j1 + p_164328_) & 0xFF] & 0xFF;
++        int k2 = perm[(k + p_164328_ + 1) & 0xFF] & 0xFF;
++        int l2 = perm[(i1 + p_164328_ + 1) & 0xFF] & 0xFF;
++        int i3 = perm[(l + p_164328_ + 1) & 0xFF] & 0xFF;
++        int j3 = perm[(j1 + p_164328_ + 1) & 0xFF] & 0xFF;
+         int[] aint = SimplexNoise.GRADIENT[k1 & 15];
+         int[] aint1 = SimplexNoise.GRADIENT[l1 & 15];
+         int[] aint2 = SimplexNoise.GRADIENT[i2 & 15];

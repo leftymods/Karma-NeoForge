@@ -1,5 +1,43 @@
 --- a/net/minecraft/world/level/levelgen/NoiseChunk.java
 +++ b/net/minecraft/world/level/levelgen/NoiseChunk.java
+@@ -46,6 +_,8 @@
+     final int noiseSizeXZ;
+     final int cellWidth;
+     final int cellHeight;
++    private final int cellWidthShift;
++    private final int cellWidthMask;
+     boolean interpolating;
+     boolean fillingCell;
+     private int cellStartBlockX;
+@@ -107,6 +_,8 @@
+         this.noiseSettings = p_224347_;
+         this.cellWidth = p_224347_.getCellWidth();
+         this.cellHeight = p_224347_.getCellHeight();
++        this.cellWidthShift = (this.cellWidth & (this.cellWidth - 1)) == 0 ? Integer.numberOfTrailingZeros(this.cellWidth) : -1;
++        this.cellWidthMask = this.cellWidth - 1;
+         this.cellCountXZ = p_224343_;
+         this.cellCountY = Mth.floorDiv(p_224347_.height(), this.cellHeight);
+         this.cellNoiseMinY = Mth.floorDiv(p_224347_.minY(), this.cellHeight);
+@@ -251,6 +_,19 @@
+     }
+ 
+     public NoiseChunk forIndex(int p_209240_) {
++        int shift = this.cellWidthShift;
++        if (shift >= 0) {
++            int mask = this.cellWidthMask;
++            int i = p_209240_ & mask;
++            int j = p_209240_ >> shift;
++            int k = j & mask;
++            int l = this.cellHeight - 1 - (j >> shift);
++            this.inCellX = k;
++            this.inCellY = l;
++            this.inCellZ = i;
++            this.arrayIndex = p_209240_;
++            return this;
++        }
+         int i = Math.floorMod(p_209240_, this.cellWidth);
+         int j = Math.floorDiv(p_209240_, this.cellWidth);
+         int k = Math.floorMod(j, this.cellWidth);
 @@ -689,7 +_,7 @@
          private double[][] allocateSlice(int p_188855_, int p_188856_) {
              int i = p_188856_ + 1;
