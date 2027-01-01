@@ -213,6 +213,9 @@ public final class KarmaQuicTransport {
     ) {
         ensureAvailable();
         InetAddress rawAddr = target.getAddress();
+        if (rawAddr == null) {
+            throw new IllegalArgumentException("Unresolved QUIC target address: " + target);
+        }
         InternetProtocolFamily family = familyOf(rawAddr);
         final InetSocketAddress connectTarget;
         if (rawAddr instanceof Inet6Address inet6 && inet6.isLinkLocalAddress() && inet6.getScopeId() == 0) {
@@ -268,11 +271,17 @@ public final class KarmaQuicTransport {
         Channel udpChannel = bindFuture.channel();
         ChannelPromise connectPromise = udpChannel.newPromise();
         AtomicBoolean decided = new AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicReference<QuicChannel> activeQuic = new java.util.concurrent.atomic.AtomicReference<>();
 
         connectPromise.addListener(f -> {
             if (f.isCancelled()) {
                 decided.set(true);
-                udpChannel.close();
+                QuicChannel qc = activeQuic.getAndSet(null);
+                if (qc != null) {
+                    qc.close().addListener(qcf -> udpChannel.close());
+                } else {
+                    udpChannel.close();
+                }
             }
         });
 
@@ -313,6 +322,7 @@ public final class KarmaQuicTransport {
                         return;
                     }
                     QuicChannel quicChannel = (QuicChannel) qf.getNow();
+                    activeQuic.set(quicChannel);
                     quicChannel.createStream(QuicStreamType.BIDIRECTIONAL, new ChannelInitializer<QuicStreamChannel>() {
                         @Override
                         protected void initChannel(QuicStreamChannel ch) {
@@ -331,8 +341,9 @@ public final class KarmaQuicTransport {
                                         quicChannel.close().addListener(qcf -> udpChannel.close());
                                         return;
                                     }
-                                    connectPromise.trySuccess();
+                                    // Fire channelActive downstream first so Connection.channel/address are set before sync() returns.
                                     ctx.fireChannelActive();
+                                    connectPromise.trySuccess();
                                 }
                             });
                         }
@@ -385,52 +396,60 @@ public final class KarmaQuicTransport {
             family, cc, socketCount, INITIAL_CWND_PACKETS, ALPN_PROTOCOL, bindAddress, port);
 
         List<ChannelFuture> bound = new ArrayList<>(socketCount);
-        for (int s = 0; s < socketCount; s++) {
-            QuicServerCodecBuilder codecBuilder = new QuicServerCodecBuilder()
-                .sslContext(getServerSslContext())
-                .congestionControlAlgorithm(cc)
-                .initialCongestionWindowPackets((int) INITIAL_CWND_PACKETS)
-                .maxAckDelay(MAX_ACK_DELAY_MS, TimeUnit.MILLISECONDS)
-                .ackDelayExponent(ACK_DELAY_EXPONENT)
-                .localConnectionIdLength(LOCAL_CID_LENGTH)
-                .maxIdleTimeout(IDLE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                .initialMaxData(INITIAL_MAX_DATA)
-                .initialMaxStreamDataBidirectionalLocal(INITIAL_MAX_STREAM_DATA)
-                .initialMaxStreamDataBidirectionalRemote(INITIAL_MAX_STREAM_DATA)
-                .initialMaxStreamsBidirectional(INITIAL_MAX_STREAMS)
-                .initialMaxStreamsUnidirectional(INITIAL_MAX_STREAMS)
-                .maxRecvUdpPayloadSize(MAX_RECV_UDP_PAYLOAD)
-                .maxSendUdpPayloadSize(MAX_SEND_UDP_PAYLOAD)
-                .discoverPmtu(DISCOVER_PMTU)
-                .grease(false)
-                .flushStrategy(FlushStrategy.afterNumBytes(FLUSH_BYTES))
-                .activeMigration(true)
-                .tokenHandler(InsecureQuicTokenHandler.INSTANCE)
-                .handler(new ChannelInboundHandlerAdapter())
-                .streamHandler(new ChannelInitializer<QuicStreamChannel>() {
-                    @Override
-                    protected void initChannel(QuicStreamChannel ch) {
-                        ch.config().setWriteBufferWaterMark(WATER_MARK);
-                        streamPipelineInitializer.accept(ch.pipeline());
-                    }
-                });
-            if (USE_CUBIC) {
-                codecBuilder.hystart(true);
-            }
-            ChannelHandler codec = codecBuilder.build();
+        try {
+            for (int s = 0; s < socketCount; s++) {
+                QuicServerCodecBuilder codecBuilder = new QuicServerCodecBuilder()
+                    .sslContext(getServerSslContext())
+                    .congestionControlAlgorithm(cc)
+                    .initialCongestionWindowPackets((int) INITIAL_CWND_PACKETS)
+                    .maxAckDelay(MAX_ACK_DELAY_MS, TimeUnit.MILLISECONDS)
+                    .ackDelayExponent(ACK_DELAY_EXPONENT)
+                    .localConnectionIdLength(LOCAL_CID_LENGTH)
+                    .maxIdleTimeout(IDLE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    .initialMaxData(INITIAL_MAX_DATA)
+                    .initialMaxStreamDataBidirectionalLocal(INITIAL_MAX_STREAM_DATA)
+                    .initialMaxStreamDataBidirectionalRemote(INITIAL_MAX_STREAM_DATA)
+                    .initialMaxStreamsBidirectional(INITIAL_MAX_STREAMS)
+                    .initialMaxStreamsUnidirectional(INITIAL_MAX_STREAMS)
+                    .maxRecvUdpPayloadSize(MAX_RECV_UDP_PAYLOAD)
+                    .maxSendUdpPayloadSize(MAX_SEND_UDP_PAYLOAD)
+                    .discoverPmtu(DISCOVER_PMTU)
+                    .grease(false)
+                    .flushStrategy(FlushStrategy.afterNumBytes(FLUSH_BYTES))
+                    // Multi-socket SO_REUSEPORT routes by 4-tuple, so only enable active migration on single-socket binds.
+                    .activeMigration(socketCount == 1)
+                    .tokenHandler(InsecureQuicTokenHandler.INSTANCE)
+                    .handler(new ChannelInboundHandlerAdapter())
+                    .streamHandler(new ChannelInitializer<QuicStreamChannel>() {
+                        @Override
+                        protected void initChannel(QuicStreamChannel ch) {
+                            ch.config().setWriteBufferWaterMark(WATER_MARK);
+                            streamPipelineInitializer.accept(ch.pipeline());
+                        }
+                    });
+                if (USE_CUBIC) {
+                    codecBuilder.hystart(true);
+                }
+                ChannelHandler codec = codecBuilder.build();
 
-            Bootstrap serverBootstrap = new Bootstrap()
-                .group(quicServerWorker)
-                .channelFactory(datagramFactory(quicServerWorker, family))
-                .option(ChannelOption.SO_REUSEADDR, true)
-                .option(ChannelOption.SO_RCVBUF, UDP_BUFFER_BYTES)
-                .option(ChannelOption.SO_SNDBUF, UDP_BUFFER_BYTES)
-                .option(ChannelOption.RCVBUF_ALLOCATOR, RCV_ALLOCATOR)
-                .handler(codec);
-            if (isEpoll) {
-                serverBootstrap.option(EpollChannelOption.SO_REUSEPORT, true);
+                Bootstrap serverBootstrap = new Bootstrap()
+                    .group(quicServerWorker)
+                    .channelFactory(datagramFactory(quicServerWorker, family))
+                    .option(ChannelOption.SO_REUSEADDR, true)
+                    .option(ChannelOption.SO_RCVBUF, UDP_BUFFER_BYTES)
+                    .option(ChannelOption.SO_SNDBUF, UDP_BUFFER_BYTES)
+                    .option(ChannelOption.RCVBUF_ALLOCATOR, RCV_ALLOCATOR)
+                    .handler(codec);
+                if (isEpoll) {
+                    serverBootstrap.option(EpollChannelOption.SO_REUSEPORT, true);
+                }
+                bound.add(serverBootstrap.bind(bindAddress, port).syncUninterruptibly());
             }
-            bound.add(serverBootstrap.bind(bindAddress, port).syncUninterruptibly());
+        } catch (Throwable t) {
+            for (ChannelFuture f : bound) {
+                f.channel().close();
+            }
+            throw t;
         }
         return bound;
     }
