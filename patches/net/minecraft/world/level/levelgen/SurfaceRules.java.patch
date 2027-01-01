@@ -1,0 +1,43 @@
+--- a/net/minecraft/world/level/levelgen/SurfaceRules.java
++++ b/net/minecraft/world/level/levelgen/SurfaceRules.java
+@@ -284,7 +_,12 @@
+         private int minSurfaceLevel;
+         long lastUpdateY = -9223372036854775807L;
+         final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+-        Supplier<Holder<Biome>> biome;
++        private int biomeX;
++        private int biomeY;
++        private int biomeZ;
++        @javax.annotation.Nullable
++        private Holder<Biome> cachedBiome;
++        final Supplier<Holder<Biome>> biome;
+         int blockY;
+         int waterHeight;
+         int stoneDepthBelow;
+@@ -305,6 +_,14 @@
+             this.noiseChunk = p_224619_;
+             this.biomeGetter = p_224620_;
+             this.context = p_224622_;
++            this.biome = () -> {
++                Holder<Biome> holder = this.cachedBiome;
++                if (holder == null) {
++                    holder = this.biomeGetter.apply(this.pos.set(this.biomeX, this.biomeY, this.biomeZ));
++                    this.cachedBiome = holder;
++                }
++                return holder;
++            };
+         }
+ 
+         protected void updateXZ(int p_189570_, int p_189571_) {
+@@ -317,7 +_,10 @@
+ 
+         protected void updateY(int p_189577_, int p_189578_, int p_189579_, int p_189580_, int p_189581_, int p_189582_) {
+             this.lastUpdateY++;
+-            this.biome = Suppliers.memoize(() -> this.biomeGetter.apply(this.pos.set(p_189580_, p_189581_, p_189582_)));
++            this.biomeX = p_189580_;
++            this.biomeY = p_189581_;
++            this.biomeZ = p_189582_;
++            this.cachedBiome = null;
+             this.blockY = p_189581_;
+             this.waterHeight = p_189579_;
+             this.stoneDepthBelow = p_189578_;

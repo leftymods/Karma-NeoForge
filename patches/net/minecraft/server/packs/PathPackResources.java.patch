@@ -1,0 +1,69 @@
+--- a/net/minecraft/server/packs/PathPackResources.java
++++ b/net/minecraft/server/packs/PathPackResources.java
+@@ -16,6 +_,7 @@
+ import java.util.List;
+ import java.util.Locale;
+ import java.util.Set;
++import java.util.concurrent.ConcurrentHashMap;
+ import java.util.stream.Stream;
+ import javax.annotation.Nullable;
+ import net.minecraft.FileUtil;
+@@ -28,8 +_,32 @@
+ public class PathPackResources extends AbstractPackResources {
+     private static final Logger LOGGER = LogUtils.getLogger();
+     private static final Joiner PATH_JOINER = Joiner.on("/");
++    private static final long EXISTS_CACHE_TTL_NANOS = 2_000_000_000L;
++    private static final int EXISTS_CACHE_MAX_SIZE = 16_384;
++    private static final ConcurrentHashMap<Path, ExistsEntry> EXISTS_CACHE = new ConcurrentHashMap<>();
+     private final Path root;
+ 
++    private record ExistsEntry(boolean exists, long expiresAtNanos) {
++    }
++
++    private static boolean existsCached(Path path) {
++        long now = System.nanoTime();
++        ExistsEntry cached = EXISTS_CACHE.get(path);
++        if (cached != null && now - cached.expiresAtNanos() < 0L) {
++            return cached.exists();
++        }
++        boolean exists = Files.exists(path);
++        if (EXISTS_CACHE.size() >= EXISTS_CACHE_MAX_SIZE) {
++            EXISTS_CACHE.clear();
++        }
++        EXISTS_CACHE.put(path, new ExistsEntry(exists, now + EXISTS_CACHE_TTL_NANOS));
++        return exists;
++    }
++
++    public static void clearExistsCache() {
++        EXISTS_CACHE.clear();
++    }
++
+     public PathPackResources(PackLocationInfo p_326080_, Path p_256025_) {
+         super(p_326080_);
+         this.root = p_256025_;
+@@ -40,7 +_,7 @@
+     public IoSupplier<InputStream> getRootResource(String... p_249041_) {
+         FileUtil.validatePath(p_249041_);
+         Path path = FileUtil.resolvePath(this.root, List.of(p_249041_));
+-        return Files.exists(path) ? IoSupplier.create(path) : null;
++        return existsCached(path) ? IoSupplier.create(path) : null;
+     }
+ 
+     public static boolean validatePath(Path p_249579_) {
+@@ -67,7 +_,7 @@
+ 
+     @Nullable
+     private static IoSupplier<InputStream> returnFileIfExists(Path p_250506_) {
+-        return Files.exists(p_250506_) && validatePath(p_250506_) ? IoSupplier.create(p_250506_) : null;
++        return existsCached(p_250506_) && validatePath(p_250506_) ? IoSupplier.create(p_250506_) : null;
+     }
+ 
+     @Override
+@@ -121,6 +_,7 @@
+ 
+     @Override
+     public void close() {
++        clearExistsCache();
+     }
+ 
+     public static class PathResourcesSupplier implements Pack.ResourcesSupplier {

@@ -1,0 +1,11 @@
+--- a/net/minecraft/world/level/biome/BiomeManager.java
++++ b/net/minecraft/world/level/biome/BiomeManager.java
+@@ -98,7 +_,7 @@
+     }
+ 
+     private static double getFiddle(long p_186690_) {
+-        double d0 = (double)Math.floorMod(p_186690_ >> 24, 1024) / 1024.0;
++        double d0 = (double)((p_186690_ >> 24) & 1023L) / 1024.0;
+         return (d0 - 0.5) * 0.9;
+     }
+ 
