@@ -9,11 +9,11 @@ license="LGPL v2.1"
     # We use the global NeoForge version
     version="${global.neoForgeVersion}"
     #updateJSONURL="https://maven.neoforged.net/releases/net/neoforged/forge/promotions_slim.json"
-    displayName="NeoForge"
+    displayName="KarmaNeoForge"
     credits="Anyone who has contributed on Github and supports our development"
     authors="The NeoForged Team"
     description='''
-    NeoForge, a NEW broad compatibility API.
+    KarmaNeoForge, a NEW broad compatibility API.
     '''
 
 [[mixins]]

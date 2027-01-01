@@ -58,6 +58,24 @@
          this.renderLines(p_281261_, list, false);
      }
  
+@@ -246,7 +_,7 @@
+                     + " ("
+                     + this.minecraft.getLaunchedVersion()
+                     + "/"
+-                    + ClientBrandRetriever.getClientModName()
++                    + "KarmaNeoForge"
+                     + ")",
+                 this.minecraft.fpsString,
+                 s,
+@@ -282,7 +_,7 @@
+                     + " ("
+                     + this.minecraft.getLaunchedVersion()
+                     + "/"
+-                    + ClientBrandRetriever.getClientModName()
++                    + "KarmaNeoForge"
+                     + ("release".equalsIgnoreCase(this.minecraft.getVersionType()) ? "" : "/" + this.minecraft.getVersionType())
+                     + ")",
+                 this.minecraft.fpsString,
 @@ -509,6 +_,13 @@
              GlUtil.getRenderer(),
              GlUtil.getOpenGLVersion()

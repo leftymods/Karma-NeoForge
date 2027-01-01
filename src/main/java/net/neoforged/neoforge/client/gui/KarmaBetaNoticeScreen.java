@@ -18,7 +18,7 @@ public final class KarmaBetaNoticeScreen extends Screen {
     private Checkbox betaCheckbox;
 
     public KarmaBetaNoticeScreen(Screen parent) {
-        super(Component.literal("Тестовый билд Karma NeoForge"));
+        super(Component.literal("Тестовый билд KarmaNeoForge"));
         this.parent = parent;
         this.initialBeta = KarmaBetaConfig.isBetaEnabled();
     }

@@ -28,7 +28,7 @@ public class BrandingControl {
             ImmutableList.Builder<String> brd = ImmutableList.builder();
             brd.add("KarmaNeoForged " + DetectedVersion.BUILT_IN.getName());
             int modCount = ModList.get().size();
-            brd.add(FMLTranslations.parseMessage("fml.menu.branding", "NeoForge " + NeoForgeVersion.getVersion(), modCount));
+            brd.add(FMLTranslations.parseMessage("fml.menu.branding", "KarmaNeoForge " + NeoForgeVersion.getVersion(), modCount));
             brandings = brd.build();
             brandingsNoMC = brandings.subList(1, brandings.size());
         }

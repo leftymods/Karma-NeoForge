@@ -9,13 +9,15 @@
          } else {
              ProtoChunkTicks<Block> protochunkticks = ProtoChunkTicks.load(
                  p_188234_.getList("block_ticks", 10), p_258992_ -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.tryParse(p_258992_)), p_188233_
-@@ -209,11 +_,13 @@
+@@ -209,11 +_,14 @@
              }
          }
  
+-        chunkaccess.setLightCorrect(flag);
 +        if (p_188234_.contains(net.neoforged.neoforge.attachment.AttachmentHolder.ATTACHMENTS_NBT_KEY, net.minecraft.nbt.Tag.TAG_COMPOUND))
 +            chunkaccess.readAttachmentsFromNBT(p_188231_.registryAccess(), p_188234_.getCompound(net.neoforged.neoforge.attachment.AttachmentHolder.ATTACHMENTS_NBT_KEY));
-         chunkaccess.setLightCorrect(flag);
++        chunkaccess.setLightCorrect(flag && !Boolean.TRUE.equals(SECTION_HAD_ERRORS.get()));
++        SECTION_HAD_ERRORS.remove();
          CompoundTag compoundtag2 = p_188234_.getCompound("Heightmaps");
          EnumSet<Heightmap.Types> enumset = EnumSet.noneOf(Heightmap.Types.class);
  
@@ -32,7 +34,7 @@
              return new ImposterProtoChunk((LevelChunk)chunkaccess, false);
          } else {
              ProtoChunk protochunk1 = (ProtoChunk)chunkaccess;
-@@ -264,6 +_,7 @@
+@@ -264,11 +_,15 @@
                  protochunk1.setCarvingMask(generationstep$carving, new CarvingMask(compoundtag4.getLongArray(s1), chunkaccess.getMinBuildHeight()));
              }
  
@@ -40,6 +42,14 @@
              return protochunk1;
          }
      }
+ 
++    private static final ThreadLocal<Boolean> SECTION_HAD_ERRORS = new ThreadLocal<>();
++
+     private static void logErrors(ChunkPos p_188240_, int p_188241_, String p_188242_) {
++        SECTION_HAD_ERRORS.set(Boolean.TRUE);
+         LOGGER.error("Recoverable errors when loading section [{}, {}, {}]: {}", p_188240_.x, p_188241_, p_188240_.z, p_188242_);
+     }
+ 
 @@ -374,17 +_,28 @@
  
              compoundtag.put("CarvingMasks", compoundtag4);

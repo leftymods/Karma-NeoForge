@@ -202,12 +202,42 @@
          );
      }
  
-@@ -996,7 +_,8 @@
+@@ -996,7 +_,38 @@
          this.getFunctions().tick();
          this.profiler.popPush("levels");
  
 -        for (ServerLevel serverlevel : this.getAllLevels()) {
-+        for(ServerLevel serverlevel : this.getWorldArray()) {
++        ServerLevel[] levelsArray = this.getWorldArray();
++        boolean parallelLevels = Boolean.parseBoolean(System.getProperty("karma.parallelLevels", "true")) && levelsArray.length > 1;
++        java.util.List<java.util.concurrent.CompletableFuture<Void>> pendingLevels = parallelLevels
++            ? new java.util.ArrayList<>(levelsArray.length)
++            : null;
++        java.util.concurrent.atomic.AtomicReference<Throwable> parallelError = parallelLevels
++            ? new java.util.concurrent.atomic.AtomicReference<>()
++            : null;
++
++        for (ServerLevel serverlevel : levelsArray) {
++            boolean runAsync = parallelLevels && serverlevel.dimension() != Level.OVERWORLD && serverlevel.getChunkSource().getLoadedChunksCount() > 0;
++            if (runAsync) {
++                pendingLevels.add(java.util.concurrent.CompletableFuture.runAsync(() -> {
++                    long tickStart = Util.getNanos();
++                    try {
++                        if (this.tickCount % 20 == 0) {
++                            this.synchronizeTime(serverlevel);
++                        }
++                        net.neoforged.neoforge.event.EventHooks.fireLevelTickPre(serverlevel, p_129954_);
++                        serverlevel.tick(p_129954_);
++                        net.neoforged.neoforge.event.EventHooks.fireLevelTickPost(serverlevel, p_129954_);
++                    } catch (Throwable throwable) {
++                        CrashReport crashreport = CrashReport.forThrowable(throwable, "Exception ticking world (parallel)");
++                        serverlevel.fillReportDetails(crashreport);
++                        parallelError.compareAndSet(null, new ReportedException(crashreport));
++                    } finally {
++                        perWorldTickTimes.computeIfAbsent(serverlevel.dimension(), k -> new long[100])[this.tickCount % 100] = Util.getNanos() - tickStart;
++                    }
++                }, Util.backgroundExecutor()));
++                continue;
++            }
 +            long tickStart = Util.getNanos();
              this.profiler.push(() -> serverlevel + " " + serverlevel.dimension().location());
              if (this.tickCount % 20 == 0) {
@@ -220,7 +250,7 @@
  
              try {
                  serverlevel.tick(p_129954_);
-@@ -1013,16 +_,18 @@
+@@ -1013,16 +_,27 @@
                  serverlevel.fillReportDetails(crashreport);
                  throw new ReportedException(crashreport);
              }
@@ -229,6 +259,15 @@
              this.profiler.pop();
              this.profiler.pop();
 +            perWorldTickTimes.computeIfAbsent(serverlevel.dimension(), k -> new long[100])[this.tickCount % 100] = Util.getNanos() - tickStart;
++        }
++        if (pendingLevels != null && !pendingLevels.isEmpty()) {
++            java.util.concurrent.CompletableFuture.allOf(pendingLevels.toArray(java.util.concurrent.CompletableFuture[]::new)).join();
++            Throwable err = parallelError.get();
++            if (err instanceof RuntimeException re) {
++                throw re;
++            } else if (err != null) {
++                throw new RuntimeException(err);
++            }
          }
  
          this.profiler.popPush("connection");

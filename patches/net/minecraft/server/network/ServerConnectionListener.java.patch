@@ -15,21 +15,82 @@
      );
      final MinecraftServer server;
      public volatile boolean running;
-@@ -65,6 +_,8 @@
+@@ -65,40 +_,31 @@
      }
  
      public void startTcpServerListener(@Nullable InetAddress p_9712_, int p_9713_) throws IOException {
 +        if (p_9712_ == null) p_9712_ = new java.net.InetSocketAddress(p_9713_).getAddress();
 +        net.neoforged.neoforge.network.DualStackUtils.checkIPv6(p_9712_);
          synchronized (this.channels) {
-             Class<? extends ServerSocketChannel> oclass;
-             EventLoopGroup eventloopgroup;
-@@ -86,7 +_,7 @@
-                     } catch (ChannelException channelexception) {
-                     }
- 
+-            Class<? extends ServerSocketChannel> oclass;
+-            EventLoopGroup eventloopgroup;
+-            if (Epoll.isAvailable() && this.server.isEpollEnabled()) {
+-                oclass = EpollServerSocketChannel.class;
+-                eventloopgroup = SERVER_EPOLL_EVENT_GROUP.get();
+-                LOGGER.info("Using epoll channel type");
++            EventLoopGroup eventloopgroup = Epoll.isAvailable() && this.server.isEpollEnabled() ? SERVER_EPOLL_EVENT_GROUP.get() : SERVER_EVENT_GROUP.get();
++            LOGGER.info("Using KarmaNeoForge QUIC/UDP transport (TLS 1.3 + BBR, IPv4 + IPv6)");
++            java.util.function.Consumer<ChannelPipeline> init = channelpipeline -> {
++                channelpipeline.addLast("timeout", new ReadTimeoutHandler(READ_TIMEOUT));
++                Connection.configureSerialization(channelpipeline, PacketFlow.SERVERBOUND, false, null);
++                int i = ServerConnectionListener.this.server.getRateLimitPacketsPerSecond();
++                Connection connection = (Connection)(i > 0 ? new RateKickingConnection(i) : new Connection(PacketFlow.SERVERBOUND));
++                ServerConnectionListener.this.connections.add(connection);
++                connection.configurePacketHandler(channelpipeline);
++                connection.setListenerForServerboundHandshake(new ServerHandshakePacketListenerImpl(ServerConnectionListener.this.server, connection));
++            };
++            if (p_9712_.isAnyLocalAddress()) {
++                // Bind IPv4 explicitly first (0.0.0.0) so IPv4 clients always connect reliably on Windows & Linux.
++                this.channels.add(net.neoforged.neoforge.network.quic.KarmaQuicTransport.startServer(java.net.InetAddress.getByName("0.0.0.0"), p_9713_, eventloopgroup, init));
++                try {
++                    this.channels.add(net.neoforged.neoforge.network.quic.KarmaQuicTransport.startServer(java.net.InetAddress.getByName("::"), p_9713_, eventloopgroup, init));
++                } catch (Throwable t) {
++                    LOGGER.warn("Optional IPv6 QUIC bind on [::]:{} failed (IPv4 remains active): {}", p_9713_, t.toString());
++                }
+             } else {
+-                oclass = NioServerSocketChannel.class;
+-                eventloopgroup = SERVER_EVENT_GROUP.get();
+-                LOGGER.info("Using default channel type");
++                this.channels.add(net.neoforged.neoforge.network.quic.KarmaQuicTransport.startServer(p_9712_, p_9713_, eventloopgroup, init));
+             }
+-
+-            this.channels.add(new ServerBootstrap().channel(oclass).childHandler(new ChannelInitializer<Channel>() {
+-                @Override
+-                protected void initChannel(Channel p_9729_) {
+-                    try {
+-                        p_9729_.config().setOption(ChannelOption.TCP_NODELAY, true);
+-                    } catch (ChannelException channelexception) {
+-                    }
+-
 -                    ChannelPipeline channelpipeline = p_9729_.pipeline().addLast("timeout", new ReadTimeoutHandler(30));
-+                    ChannelPipeline channelpipeline = p_9729_.pipeline().addLast("timeout", new ReadTimeoutHandler(READ_TIMEOUT));
-                     if (ServerConnectionListener.this.server.repliesToStatus()) {
-                         channelpipeline.addLast("legacy_query", new LegacyQueryHandler(ServerConnectionListener.this.getServer()));
-                     }
+-                    if (ServerConnectionListener.this.server.repliesToStatus()) {
+-                        channelpipeline.addLast("legacy_query", new LegacyQueryHandler(ServerConnectionListener.this.getServer()));
+-                    }
+-
+-                    Connection.configureSerialization(channelpipeline, PacketFlow.SERVERBOUND, false, null);
+-                    int i = ServerConnectionListener.this.server.getRateLimitPacketsPerSecond();
+-                    Connection connection = (Connection)(i > 0 ? new RateKickingConnection(i) : new Connection(PacketFlow.SERVERBOUND));
+-                    ServerConnectionListener.this.connections.add(connection);
+-                    connection.configurePacketHandler(channelpipeline);
+-                    connection.setListenerForServerboundHandshake(new ServerHandshakePacketListenerImpl(ServerConnectionListener.this.server, connection));
+-                }
+-            }).group(eventloopgroup).localAddress(p_9712_, p_9713_).bind().syncUninterruptibly());
+         }
+     }
+ 
+@@ -134,6 +_,15 @@
+ 
+     public void stop() {
+         this.running = false;
++
++        // Close active connections before tearing down the UDP listener so QUIC CONNECTION_CLOSE flushes cleanly.
++        synchronized (this.connections) {
++            for (Connection connection : this.connections) {
++                if (connection.isConnected()) {
++                    connection.disconnect(net.minecraft.network.chat.Component.translatable("multiplayer.disconnect.server_shutdown"));
++                }
++            }
++        }
+ 
+         for (ChannelFuture channelfuture : this.channels) {
+             try {

@@ -9,7 +9,7 @@ import net.minecraft.CrashReport;
 import net.minecraft.client.Options;
 
 public class ForgeSnapshotsMod {
-    public static final String BRANDING_NAME = "NeoForge";
+    public static final String BRANDING_NAME = "KarmaNeoForge";
     public static final String BRANDING_ID = "neoforge";
 
     public static void processOptions(Options.FieldAccess fieldAccess) {}

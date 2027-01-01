@@ -161,7 +161,7 @@ public final class KarmaClientDefaults {
                     ? "https://github.com/leftymods/Karma-NeoForge/releases/download/v" + version + "/karma-vulkan-zink.zip"
                     : null;
             String latestUrl = "https://github.com/leftymods/Karma-NeoForge/releases/latest/download/karma-vulkan-zink.zip";
-            DialogHandle dialog = showDownloadDialog("Karma NeoForge", "Скачиваю Vulkan (Zink)...");
+            DialogHandle dialog = showDownloadDialog("KarmaNeoForge", "Скачиваю Vulkan (Zink)...");
             try {
                 Path zip = null;
                 if (verUrl != null) zip = downloadZip(verUrl, gameDir, version);
@@ -218,7 +218,7 @@ public final class KarmaClientDefaults {
                     ? "https://github.com/leftymods/Karma-NeoForge/releases/download/v" + version + "/" + KARMA_JDK_ZIP
                     : null;
             String latestUrl = "https://github.com/leftymods/Karma-NeoForge/releases/latest/download/" + KARMA_JDK_ZIP;
-            DialogHandle dialog = showDownloadDialog("Karma NeoForge", "Скачиваю Karma JDK 21...");
+            DialogHandle dialog = showDownloadDialog("KarmaNeoForge", "Скачиваю Karma JDK 21...");
             try {
                 Path zip = null;
                 if (verUrl != null) zip = downloadJdkZip(verUrl, gameDir, version);
@@ -758,7 +758,7 @@ public final class KarmaClientDefaults {
             Path edTarget = customLibs.resolve(ED_REL);
             Path installer = customLibs.resolve("net/neoforged/neoforge").resolve(version).resolve("neoforge-" + version + "-installer.jar");
             if (!Files.isRegularFile(edTarget)) {
-                DialogHandle dialog = showDownloadDialog("Karma NeoForge", "Скачиваю библиотеки...");
+                DialogHandle dialog = showDownloadDialog("KarmaNeoForge", "Скачиваю библиотеки...");
                 try {
                     boolean downloaded = downloadFromGitHub(version, edTarget);
                     if (!downloaded && Files.isRegularFile(installer)) {

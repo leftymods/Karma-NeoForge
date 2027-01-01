@@ -1,8 +1,14 @@
 --- a/net/minecraft/server/level/ThreadedLevelLightEngine.java
 +++ b/net/minecraft/server/level/ThreadedLevelLightEngine.java
-@@ -32,6 +_,19 @@
+@@ -30,8 +_,24 @@
+     private final ObjectList<Pair<ThreadedLevelLightEngine.TaskType, Runnable>> lightTasks = new ObjectArrayList<>();
+     private final ChunkMap chunkMap;
      private final ProcessorHandle<ChunkTaskPriorityQueueSorter.Message<Runnable>> sorterMailbox;
-     private final int taskPerBatch = 1000;
+-    private final int taskPerBatch = 1000;
++    private final int taskPerBatch = Integer.getInteger(
++        "karma.lightBatch",
++        Math.max(1000, Math.min(4000, 1000 * Math.max(1, Runtime.getRuntime().availableProcessors() / 4)))
++    );
      private final AtomicBoolean scheduled = new AtomicBoolean();
 +    private static final boolean NAMED_TASKS = Boolean.getBoolean("karma.lightTaskNames");
 +

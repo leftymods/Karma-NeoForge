@@ -1,5 +1,14 @@
 --- a/net/minecraft/network/Connection.java
 +++ b/net/minecraft/network/Connection.java
+@@ -87,7 +_,7 @@
+     private final PacketFlow receiving;
+     private volatile boolean sendLoginDisconnect = true;
+     private final Queue<Consumer<Connection>> pendingActions = Queues.newConcurrentLinkedQueue();
+-    private Channel channel;
++    private volatile Channel channel;
+     private SocketAddress address;
+     @Nullable
+     private volatile PacketListener disconnectListener;
 @@ -107,6 +_,8 @@
      private volatile DisconnectionDetails delayedDisconnect;
      @Nullable
@@ -9,7 +18,14 @@
  
      public Connection(PacketFlow p_129482_) {
          this.receiving = p_129482_;
-@@ -120,11 +_,13 @@
+@@ -116,15 +_,19 @@
+     public void channelActive(ChannelHandlerContext p_129525_) throws Exception {
+         super.channelActive(p_129525_);
+         this.channel = p_129525_.channel();
+-        this.address = this.channel.remoteAddress();
++        this.address = (this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel qsc && qsc.parent() != null)
++            ? qsc.parent().remoteSocketAddress()
++            : this.channel.remoteAddress();
          if (this.delayedDisconnect != null) {
              this.disconnect(this.delayedDisconnect);
          }
@@ -68,26 +84,58 @@
          }
      }
  
-@@ -469,7 +_,10 @@
+@@ -469,30 +_,16 @@
          return connection;
      }
  
 +    private static final int READ_TIMEOUT = Integer.parseInt(System.getProperty("neoforge.readTimeout", "120"));
 +
      public static ChannelFuture connect(InetSocketAddress p_290034_, boolean p_290035_, final Connection p_290031_) {
-+        net.neoforged.neoforge.network.DualStackUtils.checkIPv6(p_290034_.getAddress());
-         Class<? extends SocketChannel> oclass;
-         EventLoopGroup eventloopgroup;
-         if (Epoll.isAvailable() && p_290035_) {
-@@ -488,7 +_,7 @@
-                 } catch (ChannelException channelexception) {
-                 }
- 
+-        Class<? extends SocketChannel> oclass;
+-        EventLoopGroup eventloopgroup;
+-        if (Epoll.isAvailable() && p_290035_) {
+-            oclass = EpollSocketChannel.class;
+-            eventloopgroup = NETWORK_EPOLL_WORKER_GROUP.get();
+-        } else {
+-            oclass = NioSocketChannel.class;
+-            eventloopgroup = NETWORK_WORKER_GROUP.get();
+-        }
+-
+-        return new Bootstrap().group(eventloopgroup).handler(new ChannelInitializer<Channel>() {
+-            @Override
+-            protected void initChannel(Channel p_129552_) {
+-                try {
+-                    p_129552_.config().setOption(ChannelOption.TCP_NODELAY, true);
+-                } catch (ChannelException channelexception) {
+-                }
+-
 -                ChannelPipeline channelpipeline = p_129552_.pipeline().addLast("timeout", new ReadTimeoutHandler(30));
-+                ChannelPipeline channelpipeline = p_129552_.pipeline().addLast("timeout", new ReadTimeoutHandler(READ_TIMEOUT));
-                 Connection.configureSerialization(channelpipeline, PacketFlow.CLIENTBOUND, false, p_290031_.bandwidthDebugMonitor);
-                 p_290031_.configurePacketHandler(channelpipeline);
-             }
+-                Connection.configureSerialization(channelpipeline, PacketFlow.CLIENTBOUND, false, p_290031_.bandwidthDebugMonitor);
+-                p_290031_.configurePacketHandler(channelpipeline);
+-            }
+-        }).channel(oclass).connect(p_290034_.getAddress(), p_290034_.getPort());
++        net.neoforged.neoforge.network.DualStackUtils.checkIPv6(p_290034_.getAddress());
++        EventLoopGroup eventloopgroup = Epoll.isAvailable() && p_290035_ ? NETWORK_EPOLL_WORKER_GROUP.get() : NETWORK_WORKER_GROUP.get();
++        return net.neoforged.neoforge.network.quic.KarmaQuicTransport.connect(p_290034_, eventloopgroup, channelpipeline -> {
++            channelpipeline.addLast("timeout", new ReadTimeoutHandler(READ_TIMEOUT));
++            Connection.configureSerialization(channelpipeline, PacketFlow.CLIENTBOUND, false, p_290031_.bandwidthDebugMonitor);
++            p_290031_.configurePacketHandler(channelpipeline);
++        });
+     }
+ 
+     private static String outboundHandlerName(boolean p_319809_) {
+@@ -554,6 +_,11 @@
+ 
+     public void setEncryptionKey(Cipher p_129496_, Cipher p_129497_) {
+         this.encrypted = true;
++        if (!net.neoforged.neoforge.network.quic.KarmaQuicTransport.DOUBLE_ENCRYPT
++            && this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel) {
++            // QUIC already AEAD-encrypts every byte with TLS 1.3; skip slow AES/CFB8 double-encryption.
++            return;
++        }
+         this.channel.pipeline().addBefore("splitter", "decrypt", new CipherDecoder(p_129496_));
+         this.channel.pipeline().addBefore("prepender", "encrypt", new CipherEncoder(p_129497_));
+     }
 @@ -638,5 +_,17 @@
  
      public void setBandwidthLogger(LocalSampleLogger p_323799_) {

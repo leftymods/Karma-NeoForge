@@ -1,0 +1,28 @@
+--- a/net/minecraft/client/multiplayer/ServerStatusPinger.java
++++ b/net/minecraft/client/multiplayer/ServerStatusPinger.java
+@@ -144,23 +_,8 @@
+     }
+ 
+     void pingLegacyServer(InetSocketAddress p_171812_, final ServerAddress p_295436_, final ServerData p_171813_) {
+-        new Bootstrap().group(Connection.NETWORK_WORKER_GROUP.get()).handler(new ChannelInitializer<Channel>() {
+-            @Override
+-            protected void initChannel(Channel p_105498_) {
+-                try {
+-                    p_105498_.config().setOption(ChannelOption.TCP_NODELAY, true);
+-                } catch (ChannelException channelexception) {
+-                }
+-
+-                p_105498_.pipeline().addLast(new LegacyServerPinger(p_295436_, (p_315832_, p_315833_, p_315834_, p_315835_, p_315836_) -> {
+-                    p_171813_.setState(ServerData.State.INCOMPATIBLE);
+-                    p_171813_.version = Component.literal(p_315833_);
+-                    p_171813_.motd = Component.literal(p_315834_);
+-                    p_171813_.status = ServerStatusPinger.formatPlayerCount(p_315835_, p_315836_);
+-                    p_171813_.players = new ServerStatus.Players(p_315836_, p_315835_, List.of());
+-                }));
+-            }
+-        }).channel(NioSocketChannel.class).connect(p_171812_.getAddress(), p_171812_.getPort());
++        // KarmaNeoForge: legacy TCP ping removed; pure QUIC/UDP transport is used.
++        LOGGER.debug("Skipping legacy TCP ping for {} (KarmaNeoForge QUIC transport)", p_171812_);
+     }
+ 
+     public static Component formatPlayerCount(int p_105467_, int p_105468_) {
