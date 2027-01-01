@@ -70,7 +70,8 @@ public final class KarmaQuicTransport {
     private static final long MAX_ACK_DELAY_MS = Long.parseLong(System.getProperty("karma.quic.maxAckDelayMs", "10"));
     private static final int ACK_DELAY_EXPONENT = 3;
     private static final int LOCAL_CID_LENGTH = 8;
-    private static final int FLUSH_BYTES = Integer.parseInt(System.getProperty("karma.quic.flushBytes", "16384"));
+    private static final int FLUSH_BYTES = Integer.getInteger("karma.quic.flushBytes", 0);
+    private static final int FLUSH_PACKETS = Integer.getInteger("karma.quic.flushPackets", 1);
     private static final int UDP_BUFFER_BYTES = 4 * 1024 * 1024;
     private static final int MAX_RECV_UDP_PAYLOAD = 1472;
     private static final int MAX_SEND_UDP_PAYLOAD = 1350;
@@ -126,6 +127,13 @@ public final class KarmaQuicTransport {
 
     private static QuicCongestionControlAlgorithm congestionAlgorithm() {
         return USE_CUBIC ? QuicCongestionControlAlgorithm.CUBIC : QuicCongestionControlAlgorithm.BBR;
+    }
+
+    private static FlushStrategy flushStrategy() {
+        if (FLUSH_BYTES > 0) {
+            return FlushStrategy.afterNumBytes(FLUSH_BYTES);
+        }
+        return FlushStrategy.afterNumPackets(Math.max(1, FLUSH_PACKETS));
     }
 
     private static ChannelFactory<? extends DatagramChannel> datagramFactory(
@@ -252,7 +260,7 @@ public final class KarmaQuicTransport {
             .maxSendUdpPayloadSize(MAX_SEND_UDP_PAYLOAD)
             .discoverPmtu(DISCOVER_PMTU)
             .grease(false)
-            .flushStrategy(FlushStrategy.afterNumBytes(FLUSH_BYTES))
+            .flushStrategy(flushStrategy())
             .activeMigration(true);
         if (USE_CUBIC) {
             codecBuilder.hystart(true);
@@ -415,7 +423,7 @@ public final class KarmaQuicTransport {
                     .maxSendUdpPayloadSize(MAX_SEND_UDP_PAYLOAD)
                     .discoverPmtu(DISCOVER_PMTU)
                     .grease(false)
-                    .flushStrategy(FlushStrategy.afterNumBytes(FLUSH_BYTES))
+                    .flushStrategy(flushStrategy())
                     // Multi-socket SO_REUSEPORT routes by 4-tuple, so only enable active migration on single-socket binds.
                     .activeMigration(socketCount == 1)
                     .tokenHandler(InsecureQuicTokenHandler.INSTANCE)
