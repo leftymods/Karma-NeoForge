@@ -88,6 +88,20 @@
          if (this.level().getDifficulty() == Difficulty.PEACEFUL && this.shouldDespawnInPeaceful()) {
              this.discard();
          } else if (!this.isPersistenceRequired() && !this.requiresCustomPersistence()) {
+@@ -734,7 +_,12 @@
+         this.sensing.tick();
+         profilerfiller.pop();
+         int i = this.tickCount + this.getId();
+-        if (i % 2 != 0 && this.tickCount > 1) {
++        boolean distantIdle = this.target == null
++            && !this.isPersistenceRequired()
++            && this.tickCount > 1
++            && this.level().getNearestPlayer(this, 64.0) == null;
++        int aiInterval = distantIdle ? 4 : 2;
++        if (i % aiInterval != 0 && this.tickCount > 1) {
+             profilerfiller.push("targetSelector");
+             this.targetSelector.tickRunningGoals(false);
+             profilerfiller.pop();
 @@ -939,7 +_,8 @@
                  if (entity instanceof LivingEntity) {
                      LivingEntity livingentity = (LivingEntity)entity;
