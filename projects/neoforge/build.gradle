@@ -84,6 +84,7 @@ minecraft {
 configurations.all {
     resolutionStrategy {
         force 'net.neoforged.fancymodloader:earlydisplay:4.0.45-karma'
+        force 'cpw.mods:modlauncher:11.0.5-karma'
     }
 }
 

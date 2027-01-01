@@ -34,12 +34,12 @@
      }
  
      public static CompletableFuture<Void> preloadResources(TextureManager p_96755_, Executor p_96756_) {
-@@ -114,11 +_,71 @@
+@@ -114,11 +_,72 @@
          int i = this.font.width(COPYRIGHT_TEXT);
          int j = this.width - i - 2;
          int k = 24;
 -        int l = this.height / 4 + 48;
-+        int l = this.height / 4 + 32;
++        int l = Math.min(this.height / 4 + 44, Math.max(60, this.height - 144));
 +        net.neoforged.neoforge.client.KarmaUpdateChecker.start();
          if (this.minecraft.isDemo()) {
              this.createDemoMenuOptions(l, 24);
@@ -58,36 +58,37 @@
 +            String karmaLabel;
 +            String karmaTooltip;
 +            boolean karmaActive = true;
++            boolean isRu = this.minecraft != null && this.minecraft.options != null && this.minecraft.options.languageCode != null && this.minecraft.options.languageCode.toLowerCase(java.util.Locale.ROOT).startsWith("ru");
 +            if (karmaStatus == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.CHECKING) {
-+                karmaLabel = "Проверка...";
-+                karmaTooltip = "Проверка обновлений Karma...";
++                karmaLabel = isRu ? "Проверка..." : "Checking...";
++                karmaTooltip = isRu ? "Проверка обновлений Karma..." : "Checking for Karma updates...";
 +                karmaActive = false;
 +            } else if (karmaStatus == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.DOWNLOADING) {
-+                karmaLabel = "Загрузка...";
-+                karmaTooltip = "Скачивание обновления Karma" + karmaVersion + "...";
++                karmaLabel = isRu ? "Загрузка..." : "Loading...";
++                karmaTooltip = isRu ? "Скачивание обновления Karma" + karmaVersion + "..." : "Downloading Karma update" + karmaVersion + "...";
 +                karmaActive = false;
 +            } else if (karmaStatus == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.READY) {
-+                karmaLabel = "Установить";
-+                karmaTooltip = "Обновление Karma" + karmaVersion + " загружено. Нажмите, чтобы выйти из игры и установить его. После этого запустите игру снова.";
++                karmaLabel = isRu ? "Установить" : "Install";
++                karmaTooltip = isRu ? "Обновление Karma" + karmaVersion + " загружено. Нажмите, чтобы выйти из игры и установить его. После этого запустите игру снова." : "Karma update" + karmaVersion + " downloaded. Click to exit and install.";
 +            } else if (karmaStatus == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.AVAILABLE) {
-+                karmaLabel = "Обновить";
-+                karmaTooltip = "Доступно обновление Karma" + karmaVersion + ". Нажмите, чтобы скачать.";
++                karmaLabel = isRu ? "Обновить" : "Update";
++                karmaTooltip = isRu ? "Доступно обновление Karma" + karmaVersion + ". Нажмите, чтобы скачать." : "Karma update" + karmaVersion + " available. Click to download.";
 +            } else if (karmaStatus == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.FAILED) {
-+                karmaLabel = "Повторить";
-+                karmaTooltip = "Ошибка загрузки обновления Karma" + karmaVersion + ". Нажмите, чтобы повторить.";
++                karmaLabel = isRu ? "Повторить" : "Retry";
++                karmaTooltip = isRu ? "Ошибка загрузки обновления Karma" + karmaVersion + ". Нажмите, чтобы повторить." : "Failed to download Karma update" + karmaVersion + ". Click to retry.";
 +            } else if (karmaStatus == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.CHECK_FAILED) {
-+                karmaLabel = "Повторить";
-+                karmaTooltip = "Не удалось проверить обновления Karma. Нажмите, чтобы повторить.";
++                karmaLabel = isRu ? "Повторить" : "Retry";
++                karmaTooltip = isRu ? "Не удалось проверить обновления Karma. Нажмите, чтобы повторить." : "Could not check for Karma updates. Click to retry.";
 +            } else if (karmaStatus == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.UP_TO_DATE) {
-+                karmaLabel = "Актуально";
-+                karmaTooltip = "Установлена последняя версия" + (karmaLatest.isEmpty() ? "" : " (" + karmaLatest + ")") + ". Нажмите, чтобы проверить снова.";
++                karmaLabel = isRu ? "Актуально" : "Up to date";
++                karmaTooltip = isRu ? "Установлена последняя версия" + (karmaLatest.isEmpty() ? "" : " (" + karmaLatest + ")") + ". Нажмите, чтобы проверить снова." : "Latest version installed" + (karmaLatest.isEmpty() ? "" : " (" + karmaLatest + ")") + ". Click to check again.";
 +            } else if (karmaStatus == net.neoforged.neoforge.client.KarmaUpdateChecker.Status.DISABLED) {
-+                karmaLabel = "Обновления";
-+                karmaTooltip = "Проверка обновлений отключена.";
++                karmaLabel = isRu ? "Обновления" : "Updates";
++                karmaTooltip = isRu ? "Проверка обновлений отключена." : "Update checking is disabled.";
 +                karmaActive = false;
 +            } else {
-+                karmaLabel = "Обновления";
-+                karmaTooltip = "Проверить обновления Karma";
++                karmaLabel = isRu ? "Обновления" : "Updates";
++                karmaTooltip = isRu ? "Проверить обновления Karma" : "Check for Karma updates";
 +            }
 +            var karmaButton = Button.builder(Component.literal(karmaLabel), b -> {
 +                var current = net.neoforged.neoforge.client.KarmaUpdateChecker.result();
@@ -98,12 +99,12 @@
 +                } else if (current.status() != net.neoforged.neoforge.client.KarmaUpdateChecker.Status.CHECKING && current.status() != net.neoforged.neoforge.client.KarmaUpdateChecker.Status.DOWNLOADING && current.status() != net.neoforged.neoforge.client.KarmaUpdateChecker.Status.DISABLED) {
 +                    net.neoforged.neoforge.client.KarmaUpdateChecker.checkNow();
 +                }
-+            }).bounds(this.width / 2 + 26, l + 24 * 3, 74, 20)
++            }).bounds(this.width / 2 + 2, l + 24 * 3, 98, 20)
 +                    .tooltip(Tooltip.create(Component.literal(karmaTooltip)))
 +                    .build();
 +            karmaButton.active = karmaActive;
 +            this.addRenderableWidget(karmaButton);
-+            l += 22; // Move down Options, Quit, Language, and Accessibility buttons to make room for mods button
++            l += 24; // Keep exact 24px monolithic row spacing below Mods + Update row
          }
  
          SpriteIconButton spriteiconbutton = this.addRenderableWidget(

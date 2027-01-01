@@ -25,7 +25,7 @@
          this.systemReport.appendToCrashReportString(p_127520_);
      }
  
-@@ -92,18 +_,7 @@
+@@ -92,22 +_,28 @@
              throwable.setStackTrace(this.exception.getStackTrace());
          }
  
@@ -45,3 +45,24 @@
      }
  
      public String getFriendlyReport(ReportType p_350860_, List<String> p_350563_) {
+         StringBuilder stringbuilder = new StringBuilder();
++        String karmaVer = System.getProperty("karma.version", System.getProperty("fml.neoForgeVersion"));
++        if (karmaVer == null || karmaVer.isBlank()) {
++            try {
++                karmaVer = net.neoforged.fml.loading.FMLLoader.versionInfo().neoForgeVersion();
++            } catch (Throwable ignored) {
++                karmaVer = "1.21.1";
++            }
++        }
++        String foxCoat = System.getProperty("karma.fox.activeCoat", "unknown");
++        String foxAnim = System.getProperty("karma.fox.activeAnim", "unknown");
++        stringbuilder.append("  _  __                    _  _         ___                 \n");
++        stringbuilder.append(" | |/ /__ _ _ _ _ __  __ _| \\| |___ ___| __|__ _ _ __ _ ___ \n");
++        stringbuilder.append(" | ' </ _` | '_| '  \\/ _` | .` / -_) _ \\ _/ _ \\ '_/ _` / -_)\n");
++        stringbuilder.append(" |_|\\_\\__,_|_| |_|_|_\\__,_|_|\\_\\___\\___/_|\\___/_| \\__, \\___|\n");
++        stringbuilder.append("                                                  |___/      \n");
++        stringbuilder.append("VER: ").append(karmaVer).append("\n");
++        stringbuilder.append("Fox: ").append(foxCoat).append(". Anim: ").append(foxAnim).append("\n\n");
+         p_350860_.appendHeader(stringbuilder, p_350563_);
+         stringbuilder.append("Time: ");
+         stringbuilder.append(DATE_TIME_FORMATTER.format(ZonedDateTime.now()));
