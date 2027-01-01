@@ -1,11 +1,10 @@
 --- a/com/mojang/blaze3d/platform/GlStateManager.java
 +++ b/com/mojang/blaze3d/platform/GlStateManager.java
-@@ -44,6 +_,27 @@
+@@ -44,6 +_,25 @@
          .mapToObj(p_157120_ -> new GlStateManager.TextureState())
          .toArray(GlStateManager.TextureState[]::new);
      private static final GlStateManager.ColorMask COLOR_MASK = new GlStateManager.ColorMask();
 +    private static int cachedBlendEquation = -1;
-+    private static int cachedProgram = -1;
 +    private static int cachedScissorX = Integer.MIN_VALUE;
 +    private static int cachedScissorY = Integer.MIN_VALUE;
 +    private static int cachedScissorW = -1;
@@ -15,7 +14,6 @@
 +    /** Resets cached viewport/scissor/blendEquation state after a framebuffer resize, swapchain recreation, or raw LWJGL restore. */
 +    public static void invalidateViewportAndScissor() {
 +        cachedBlendEquation = -1;
-+        cachedProgram = -1;
 +        cachedScissorX = Integer.MIN_VALUE;
 +        cachedScissorY = Integer.MIN_VALUE;
 +        cachedScissorW = -1;
@@ -55,28 +53,6 @@
      }
  
      public static int glGetProgrami(int p_84382_, int p_84383_) {
-@@ -176,7 +_,10 @@
- 
-     public static void _glUseProgram(int p_84479_) {
-         RenderSystem.assertOnRenderThread();
--        GL20.glUseProgram(p_84479_);
-+        if (p_84479_ != cachedProgram) {
-+            cachedProgram = p_84479_;
-+            GL20.glUseProgram(p_84479_);
-+        }
-     }
- 
-     public static int glCreateProgram() {
-@@ -186,6 +_,9 @@
- 
-     public static void glDeleteProgram(int p_84485_) {
-         RenderSystem.assertOnRenderThread();
-+        if (p_84485_ == cachedProgram) {
-+            cachedProgram = -1;
-+        }
-         GL20.glDeleteProgram(p_84485_);
-     }
- 
 @@ -333,6 +_,11 @@
  
      public static void _glBindFramebuffer(int p_84487_, int p_84488_) {

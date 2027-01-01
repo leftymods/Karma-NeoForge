@@ -208,7 +208,7 @@
  
 -        for (ServerLevel serverlevel : this.getAllLevels()) {
 +        ServerLevel[] levelsArray = this.getWorldArray();
-+        boolean parallelLevels = Boolean.parseBoolean(System.getProperty("karma.parallelLevels", "true")) && levelsArray.length > 1;
++        boolean parallelLevels = Boolean.parseBoolean(System.getProperty("karma.parallelLevels", "false")) && levelsArray.length > 1;
 +        java.util.List<java.util.concurrent.CompletableFuture<Void>> pendingLevels = parallelLevels
 +            ? new java.util.ArrayList<>(levelsArray.length)
 +            : null;

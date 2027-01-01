@@ -275,10 +275,20 @@ public final class KarmaQuicTransport {
 
         Channel udpChannel = initBind.channel();
         ChannelPromise connectPromise = udpChannel.newPromise();
-        AtomicBoolean fallbackStarted = new AtomicBoolean(false);
+        AtomicBoolean decided = new AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicReference<java.util.concurrent.ScheduledFuture<?>> timeoutRef =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
+        Runnable cancelTimeout = () -> {
+            java.util.concurrent.ScheduledFuture<?> sf = timeoutRef.getAndSet(null);
+            if (sf != null) {
+                sf.cancel(false);
+            }
+        };
 
         Runnable triggerFallback = () -> {
-            if (!TCP_FALLBACK_ENABLED || connectPromise.isDone() || !fallbackStarted.compareAndSet(false, true)) {
+            cancelTimeout.run();
+            if (!TCP_FALLBACK_ENABLED || connectPromise.isDone() || !decided.compareAndSet(false, true)) {
                 return;
             }
             LOGGER.info("QUIC connect to {} did not complete in {} ms; falling back to tuned TCP", connectTarget, QUIC_CONNECT_TIMEOUT_MS);
@@ -292,19 +302,21 @@ public final class KarmaQuicTransport {
             });
         };
 
-        // Fast fail-over timer so TCP-only servers never hang for 30s.
+        // Fast fail-over timer so TCP-only servers never hang for 30s (always cancelled when connectPromise completes).
         if (TCP_FALLBACK_ENABLED && QUIC_CONNECT_TIMEOUT_MS > 0) {
-            workerGroup.schedule(triggerFallback, QUIC_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            timeoutRef.set(workerGroup.schedule(triggerFallback, QUIC_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS));
         }
 
         connectPromise.addListener(f -> {
+            cancelTimeout.run();
             if (f.isCancelled()) {
+                decided.set(true);
                 udpChannel.close();
             }
         });
 
         initBind.addListener((ChannelFuture bf) -> {
-            if (fallbackStarted.get() || connectPromise.isCancelled() || connectPromise.isDone()) {
+            if (decided.get() || connectPromise.isCancelled() || connectPromise.isDone()) {
                 udpChannel.close();
                 return;
             }
@@ -312,6 +324,7 @@ public final class KarmaQuicTransport {
                 if (TCP_FALLBACK_ENABLED) {
                     triggerFallback.run();
                 } else {
+                    decided.set(true);
                     connectPromise.tryFailure(bf.cause());
                 }
                 return;
@@ -327,7 +340,7 @@ public final class KarmaQuicTransport {
                 .remoteAddress(connectTarget)
                 .connect()
                 .addListener(qf -> {
-                    if (fallbackStarted.get() || connectPromise.isCancelled() || connectPromise.isDone()) {
+                    if (decided.get() || connectPromise.isCancelled() || connectPromise.isDone()) {
                         if (qf.isSuccess()) {
                             QuicChannel qc = (QuicChannel) qf.getNow();
                             qc.close().addListener(qcf -> udpChannel.close());
@@ -341,6 +354,7 @@ public final class KarmaQuicTransport {
                         if (TCP_FALLBACK_ENABLED) {
                             triggerFallback.run();
                         } else {
+                            decided.set(true);
                             connectPromise.tryFailure(qf.cause());
                         }
                         return;
@@ -349,15 +363,24 @@ public final class KarmaQuicTransport {
                     quicChannel.createStream(QuicStreamType.BIDIRECTIONAL, new ChannelInitializer<QuicStreamChannel>() {
                         @Override
                         protected void initChannel(QuicStreamChannel ch) {
+                            if (decided.get()) {
+                                ch.close();
+                                return;
+                            }
                             ch.config().setWriteBufferWaterMark(WATER_MARK);
                             streamPipelineInitializer.accept(ch.pipeline());
                             ch.pipeline().addLast("karma_quic_ready", new ChannelInboundHandlerAdapter() {
                                 @Override
                                 public void channelActive(ChannelHandlerContext ctx) {
                                     ctx.pipeline().remove(this);
-                                    if (!fallbackStarted.get()) {
-                                        connectPromise.trySuccess();
+                                    if (!decided.compareAndSet(false, true)) {
+                                        // TCP fallback already won the race: drop this QUIC stream cleanly without activating Connection twice.
+                                        ctx.close();
+                                        quicChannel.close().addListener(qcf -> udpChannel.close());
+                                        return;
                                     }
+                                    cancelTimeout.run();
+                                    connectPromise.trySuccess();
                                     ctx.fireChannelActive();
                                 }
                             });
@@ -368,18 +391,20 @@ public final class KarmaQuicTransport {
                             if (TCP_FALLBACK_ENABLED) {
                                 triggerFallback.run();
                             } else {
+                                decided.set(true);
                                 connectPromise.tryFailure(sf.cause());
                             }
                             return;
                         }
                         QuicStreamChannel stream = (QuicStreamChannel) sf.getNow();
-                        if (fallbackStarted.get() || connectPromise.isCancelled()) {
+                        if (connectPromise.isCancelled()) {
                             stream.close();
                             quicChannel.close().addListener(qcf -> udpChannel.close());
                             return;
                         }
                         stream.closeFuture().addListener(cf -> {
-                            if (!fallbackStarted.get()) {
+                            if (!decided.get()) {
+                                decided.set(true);
                                 connectPromise.tryFailure(new ClosedChannelException());
                             }
                             quicChannel.close().addListener(qcf -> udpChannel.close());

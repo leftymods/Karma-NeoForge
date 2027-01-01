@@ -88,17 +88,23 @@
          if (this.level().getDifficulty() == Difficulty.PEACEFUL && this.shouldDespawnInPeaceful()) {
              this.discard();
          } else if (!this.isPersistenceRequired() && !this.requiresCustomPersistence()) {
-@@ -734,7 +_,12 @@
+@@ -734,7 +_,18 @@
          this.sensing.tick();
          profilerfiller.pop();
          int i = this.tickCount + this.getId();
 -        if (i % 2 != 0 && this.tickCount > 1) {
-+        boolean distantIdle = this.target == null
-+            && !this.isPersistenceRequired()
++        boolean skipFullAi = i % 2 != 0 && this.tickCount > 1;
++        if (!skipFullAi
++            && (i & 3) == 2
 +            && this.tickCount > 1
-+            && this.level().getNearestPlayer(this, 64.0) == null;
-+        int aiInterval = distantIdle ? 4 : 2;
-+        if (i % aiInterval != 0 && this.tickCount > 1) {
++            && this.target == null
++            && !this.isPersistenceRequired()
++            && !this.requiresCustomPersistence()
++            && this.removeWhenFarAway(Double.MAX_VALUE)
++            && !this.level().hasNearbyAlivePlayer(this.getX(), this.getY(), this.getZ(), 64.0)) {
++            skipFullAi = true;
++        }
++        if (skipFullAi) {
              profilerfiller.push("targetSelector");
              this.targetSelector.tickRunningGoals(false);
              profilerfiller.pop();

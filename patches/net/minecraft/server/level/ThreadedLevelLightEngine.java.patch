@@ -86,6 +86,15 @@
          );
      }
  
+@@ -131,7 +_,7 @@
+     private void addTask(int p_9318_, int p_9319_, IntSupplier p_9320_, ThreadedLevelLightEngine.TaskType p_9321_, Runnable p_9322_) {
+         this.sorterMailbox.tell(ChunkTaskPriorityQueueSorter.message(() -> {
+             this.lightTasks.add(Pair.of(p_9321_, p_9322_));
+-            if (this.lightTasks.size() >= 1000) {
++            if (this.lightTasks.size() >= this.taskPerBatch) {
+                 this.runUpdate();
+             }
+         }, ChunkPos.asLong(p_9318_, p_9319_), p_9320_));
 @@ -144,7 +_,7 @@
              p_9370_.z,
              () -> 0,
