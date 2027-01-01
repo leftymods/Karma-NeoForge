@@ -1,5 +1,13 @@
 --- a/net/minecraft/client/multiplayer/ServerStatusPinger.java
 +++ b/net/minecraft/client/multiplayer/ServerStatusPinger.java
+@@ -8,7 +_,6 @@
+ import io.netty.channel.ChannelException;
+ import io.netty.channel.ChannelInitializer;
+ import io.netty.channel.ChannelOption;
+-import io.netty.channel.socket.nio.NioSocketChannel;
+ import java.net.InetSocketAddress;
+ import java.net.UnknownHostException;
+ import java.util.ArrayList;
 @@ -144,23 +_,8 @@
      }
  

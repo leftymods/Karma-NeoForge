@@ -1,5 +1,18 @@
 --- a/net/minecraft/network/Connection.java
 +++ b/net/minecraft/network/Connection.java
+@@ -23,12 +_,9 @@
+ import io.netty.channel.SimpleChannelInboundHandler;
+ import io.netty.channel.epoll.Epoll;
+ import io.netty.channel.epoll.EpollEventLoopGroup;
+-import io.netty.channel.epoll.EpollSocketChannel;
+ import io.netty.channel.local.LocalChannel;
+ import io.netty.channel.local.LocalServerChannel;
+ import io.netty.channel.nio.NioEventLoopGroup;
+-import io.netty.channel.socket.SocketChannel;
+-import io.netty.channel.socket.nio.NioSocketChannel;
+ import io.netty.handler.flow.FlowControlHandler;
+ import io.netty.handler.timeout.ReadTimeoutHandler;
+ import io.netty.handler.timeout.TimeoutException;
 @@ -87,7 +_,7 @@
      private final PacketFlow receiving;
      private volatile boolean sendLoginDisconnect = true;
