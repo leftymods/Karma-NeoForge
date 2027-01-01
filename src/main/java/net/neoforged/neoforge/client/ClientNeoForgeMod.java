@@ -54,6 +54,16 @@ public class ClientNeoForgeMod {
 
         modEventBus.register(ClientNeoForgeMod.class);
 
+        // Work around circular <clinit> in Scaling Health 8.1.1 (AreaDifficultyMode <-> AreaDifficultyModes$ServerWide).
+        // Initializing AreaDifficultyMode first ensures ServerWide.CODEC is non-null before HUD/network touches ServerWide.
+        modEventBus.addListener((final net.neoforged.fml.event.lifecycle.FMLClientSetupEvent event) -> event.enqueueWork(() -> {
+            if (net.neoforged.fml.ModList.get().isLoaded("scalinghealth")) {
+                try {
+                    Class.forName("net.silentchaos512.scalinghealth.utils.mode.AreaDifficultyMode", true, Thread.currentThread().getContextClassLoader());
+                } catch (Throwable ignored) {}
+            }
+        }));
+
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
 
         // Reset WORLD type config caches
