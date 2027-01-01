@@ -18,8 +18,8 @@
          throw new UnsupportedOperationException();
      }));
 -    public static final RegionFileVersion DEFAULT = VERSION_DEFLATE;
-+    // KarmaNeoForge: default to LZ4 for ~5-10x faster chunk save/load while keeping GZIP/DEFLATE read compatibility.
-+    public static final RegionFileVersion DEFAULT = VERSION_LZ4;
++    // KarmaNeoForge: default to Zstd (level 3) for best disk savings & fast IO while keeping LZ4/GZIP/DEFLATE read compatibility.
++    public static final RegionFileVersion DEFAULT = VERSION_ZSTD;
      private static volatile RegionFileVersion selected = DEFAULT;
      private final int id;
      @Nullable

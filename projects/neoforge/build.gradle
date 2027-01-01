@@ -165,7 +165,7 @@ dependencies {
     }
     // Needed by Netty SelfSignedCertificate on JDK 21+ (avoids sun.security.x509 encapsulation)
     libraries "org.bouncycastle:bcpkix-jdk18on:1.80"
-    // Optional Zstd compression for .mca region files (RegionFileVersion.VERSION_ZSTD, id=5)
+    // Default Zstd compression (level 3) for .mca region files (RegionFileVersion.VERSION_ZSTD, id=5); reads LZ4/DEFLATE/GZIP/NONE too.
     libraries "com.github.luben:zstd-jni:1.6.0-3"
 
     compileOnly "org.jetbrains:annotations:${project.jetbrains_annotations_version}"

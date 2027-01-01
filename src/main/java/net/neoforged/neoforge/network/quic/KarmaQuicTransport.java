@@ -1,6 +1,8 @@
 package net.neoforged.neoforge.network.quic;
 
 import com.mojang.logging.LogUtils;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFactory;
@@ -15,7 +17,14 @@ import io.netty.channel.ChannelPromise;
 import io.netty.channel.EventLoopGroup;
 import io.netty.channel.FixedRecvByteBufAllocator;
 import io.netty.channel.MultithreadEventLoopGroup;
+import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.WriteBufferWaterMark;
+import io.netty.handler.codec.LengthFieldBasedFrameDecoder;
+import io.netty.util.AttributeKey;
+import java.nio.ByteBuffer;
+import net.jpountz.lz4.LZ4Compressor;
+import net.jpountz.lz4.LZ4Factory;
+import net.jpountz.lz4.LZ4SafeDecompressor;
 import io.netty.channel.epoll.EpollChannelOption;
 import io.netty.channel.epoll.EpollDatagramChannel;
 import io.netty.channel.epoll.EpollEventLoopGroup;
@@ -60,6 +69,16 @@ public final class KarmaQuicTransport {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public static final String ALPN_PROTOCOL = "karma-mc/1";
+    public static final boolean MULTI_STREAM = Boolean.parseBoolean(System.getProperty("karma.quic.multiStream", "true"));
+    public static final int BULK_STREAM_MAGIC = 0x4B4D4332; // "KMC2"
+    private static final int BULK_COMPRESSION_THRESHOLD = 256;
+    private static final int BULK_MAX_FRAME_SIZE = 8 * 1024 * 1024;
+    private static final LZ4Compressor BULK_LZ4_COMPRESSOR = LZ4Factory.fastestInstance().fastCompressor();
+    private static final LZ4SafeDecompressor BULK_LZ4_DECOMPRESSOR = LZ4Factory.fastestInstance().safeDecompressor();
+    private static final AttributeKey<Consumer<ByteBuf>> BULK_RECEIVER_ATTR = AttributeKey.valueOf("karma.quic.bulkReceiver");
+    private static final AttributeKey<java.util.concurrent.atomic.AtomicReference<QuicStreamChannel>> BULK_STREAM_REF =
+        AttributeKey.valueOf("karma.quic.bulkStreamRef");
+    private static final AttributeKey<AtomicBoolean> BULK_OPENING_ATTR = AttributeKey.valueOf("karma.quic.bulkOpening");
     private static final int READ_TIMEOUT_SEC = Integer.parseInt(System.getProperty("neoforge.readTimeout", "120"));
     private static final long IDLE_TIMEOUT_MS = Math.max(10_000L, READ_TIMEOUT_SEC * 1000L);
     private static final int QUIC_CONNECT_TIMEOUT_MS = Integer.getInteger("karma.quic.connectTimeoutMs", 10_000);
@@ -127,6 +146,273 @@ public final class KarmaQuicTransport {
 
     private static QuicCongestionControlAlgorithm congestionAlgorithm() {
         return USE_CUBIC ? QuicCongestionControlAlgorithm.CUBIC : QuicCongestionControlAlgorithm.BBR;
+    }
+
+    /**
+     * Registers the client-side receiver callback for KMC2 unidirectional bulk chunk frames
+     * arriving on the same QuicChannel as the given main stream.
+     */
+    public static void setBulkFrameReceiver(QuicStreamChannel mainStream, Consumer<ByteBuf> receiver) {
+        if (mainStream.parent() != null) {
+            mainStream.parent().attr(BULK_RECEIVER_ATTR).set(receiver);
+        }
+    }
+
+    /**
+     * Closes the active KMC2 bulk stream (if any) on the given main stream's QuicChannel,
+     * e.g. when leaving PLAY state to prevent stale chunks from crossing into a new session.
+     */
+    public static void closeBulkStream(QuicStreamChannel mainStream) {
+        if (mainStream == null || mainStream.parent() == null) {
+            return;
+        }
+        java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> ref = mainStream.parent().attr(BULK_STREAM_REF).get();
+        if (ref != null) {
+            QuicStreamChannel existing = ref.getAndSet(null);
+            if (existing != null) {
+                existing.close();
+            }
+        }
+    }
+
+    /**
+     * Attempts to send a raw serialized PLAY chunk packet over the dedicated unidirectional
+     * KMC2 QUIC bulk stream to eliminate Head-of-Line blocking against movement/combat/chat.
+     * Ownership of {@code rawPayload} stays with the caller (it is never released here).
+     * Returns {@code true} if the frame was queued on the bulk stream, or {@code false} if
+     * the caller should fall back to sending on the main stream.
+     */
+    public static boolean trySendBulkFrame(QuicStreamChannel mainStream, ByteBuf rawPayload, boolean flush) {
+        if (!MULTI_STREAM || mainStream == null || !mainStream.isActive()) {
+            return false;
+        }
+        QuicChannel parent = mainStream.parent();
+        if (parent == null || !parent.isActive()) {
+            return false;
+        }
+        int uncompressedLen = rawPayload.readableBytes();
+        if (uncompressedLen <= 0 || uncompressedLen > BULK_MAX_FRAME_SIZE - 8) {
+            return false;
+        }
+
+        java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> ref = parent.attr(BULK_STREAM_REF).get();
+        if (ref == null) {
+            ref = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> existing = parent.attr(BULK_STREAM_REF).setIfAbsent(ref);
+            if (existing != null) {
+                ref = existing;
+            }
+        }
+        QuicStreamChannel bulk = ref.get();
+        if (bulk == null || !bulk.isActive()) {
+            AtomicBoolean opening = parent.attr(BULK_OPENING_ATTR).get();
+            if (opening == null) {
+                opening = new AtomicBoolean(false);
+                AtomicBoolean existingFlag = parent.attr(BULK_OPENING_ATTR).setIfAbsent(opening);
+                if (existingFlag != null) {
+                    opening = existingFlag;
+                }
+            }
+            if (opening.compareAndSet(false, true)) {
+                final java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> targetRef = ref;
+                final AtomicBoolean openingFlag = opening;
+                parent.createStream(QuicStreamType.UNIDIRECTIONAL, new ChannelInitializer<QuicStreamChannel>() {
+                    @Override
+                    protected void initChannel(QuicStreamChannel ch) {
+                        ch.config().setWriteBufferWaterMark(WATER_MARK);
+                    }
+                }).addListener(sf -> {
+                    if (sf.isSuccess()) {
+                        QuicStreamChannel created = (QuicStreamChannel) sf.getNow();
+                        created.writeAndFlush(Unpooled.copyInt(BULK_STREAM_MAGIC)).addListener(wf -> {
+                            if (wf.isSuccess() && created.isActive()) {
+                                targetRef.set(created);
+                                openingFlag.set(false);
+                                LOGGER.debug("Opened KarmaNeoForge KMC2 bulk QUIC stream {} for {}", created.streamId(), parent.remoteSocketAddress());
+                            } else {
+                                targetRef.compareAndSet(created, null);
+                                created.close();
+                                openingFlag.set(false);
+                            }
+                        });
+                        created.closeFuture().addListener(cf -> targetRef.compareAndSet(created, null));
+                    } else {
+                        openingFlag.set(false);
+                    }
+                });
+            }
+            return false;
+        }
+
+        if (!bulk.isWritable()) {
+            return false;
+        }
+
+        ByteBuf frame = null;
+        ByteBuf scratch = null;
+        try {
+            if (uncompressedLen < BULK_COMPRESSION_THRESHOLD) {
+                frame = bulk.alloc().directBuffer(8 + uncompressedLen);
+                frame.writeInt(4 + uncompressedLen);
+                frame.writeInt(0);
+                frame.writeBytes(rawPayload, rawPayload.readerIndex(), uncompressedLen);
+            } else {
+                int maxCompressed = BULK_LZ4_COMPRESSOR.maxCompressedLength(uncompressedLen);
+                frame = bulk.alloc().directBuffer(8 + maxCompressed);
+                int lenPos = frame.writerIndex();
+                frame.writeInt(0); // placeholder for frameLen
+                frame.writeInt(uncompressedLen);
+                ByteBuffer src;
+                if (rawPayload.nioBufferCount() == 1) {
+                    src = rawPayload.nioBuffer(rawPayload.readerIndex(), uncompressedLen);
+                } else {
+                    scratch = bulk.alloc().directBuffer(uncompressedLen);
+                    scratch.writeBytes(rawPayload, rawPayload.readerIndex(), uncompressedLen);
+                    src = scratch.internalNioBuffer(0, uncompressedLen);
+                }
+                int dstPos = frame.writerIndex();
+                ByteBuffer dst = frame.internalNioBuffer(dstPos, maxCompressed);
+                int dstStart = dst.position();
+                BULK_LZ4_COMPRESSOR.compress(src, dst);
+                int compressedLen = dst.position() - dstStart;
+                if (compressedLen >= uncompressedLen) {
+                    // Incompressible payload: store raw if it fits within frame limit.
+                    if (4 + uncompressedLen > BULK_MAX_FRAME_SIZE) {
+                        frame.release();
+                        frame = null;
+                        return false;
+                    }
+                    frame.writerIndex(lenPos);
+                    frame.writeInt(4 + uncompressedLen);
+                    frame.writeInt(0);
+                    frame.writeBytes(rawPayload, rawPayload.readerIndex(), uncompressedLen);
+                } else if (4 + compressedLen > BULK_MAX_FRAME_SIZE) {
+                    frame.release();
+                    frame = null;
+                    return false;
+                } else {
+                    frame.writerIndex(dstPos + compressedLen);
+                    frame.setInt(lenPos, 4 + compressedLen);
+                }
+            }
+            ByteBuf toSend = frame;
+            frame = null;
+            ChannelFuture wf = flush ? bulk.writeAndFlush(toSend) : bulk.write(toSend);
+            wf.addListener(f -> {
+                if (!f.isSuccess()) {
+                    bulk.close();
+                }
+            });
+            return true;
+        } catch (Throwable t) {
+            if (frame != null) {
+                frame.release();
+            }
+            LOGGER.debug("Bulk QUIC chunk send failed, falling back to main stream: {}", t.toString());
+            return false;
+        } finally {
+            if (scratch != null) {
+                scratch.release();
+            }
+        }
+    }
+
+    /**
+     * Decompresses a KMC2 bulk frame body ({@code [int uncompressedLen][bytes]}) into a new
+     * ByteBuf owned by the caller.
+     */
+    public static ByteBuf decodeBulkFrame(ChannelHandlerContext ctx, ByteBuf frame) {
+        if (frame.readableBytes() < 4) {
+            throw new IllegalArgumentException("Truncated KMC2 bulk frame header");
+        }
+        int uncompressedLen = frame.readInt();
+        if (uncompressedLen == 0) {
+            return frame.readRetainedSlice(frame.readableBytes());
+        }
+        if (uncompressedLen < 0 || uncompressedLen > BULK_MAX_FRAME_SIZE) {
+            throw new IllegalArgumentException("Invalid KMC2 uncompressed length: " + uncompressedLen);
+        }
+        int compressedLen = frame.readableBytes();
+        ByteBuf out = ctx.alloc().directBuffer(uncompressedLen);
+        ByteBuf scratch = null;
+        try {
+            ByteBuffer src;
+            if (frame.nioBufferCount() == 1) {
+                src = frame.nioBuffer(frame.readerIndex(), compressedLen);
+                frame.skipBytes(compressedLen);
+            } else {
+                scratch = ctx.alloc().directBuffer(compressedLen);
+                frame.readBytes(scratch, compressedLen);
+                src = scratch.internalNioBuffer(0, compressedLen);
+            }
+            ByteBuffer dst = out.internalNioBuffer(0, uncompressedLen);
+            int dstStart = dst.position();
+            int actual = BULK_LZ4_DECOMPRESSOR.decompress(src, src.position(), compressedLen, dst, dstStart, uncompressedLen);
+            if (actual != uncompressedLen) {
+                throw new IllegalArgumentException("KMC2 LZ4 size mismatch: expected " + uncompressedLen + ", got " + actual);
+            }
+            out.writerIndex(actual);
+            return out;
+        } catch (Throwable t) {
+            out.release();
+            throw t;
+        } finally {
+            if (scratch != null) {
+                scratch.release();
+            }
+        }
+    }
+
+    private static ChannelInitializer<QuicStreamChannel> clientBulkStreamInitializer() {
+        return new ChannelInitializer<>() {
+            @Override
+            protected void initChannel(QuicStreamChannel ch) {
+                if (ch.type() != QuicStreamType.UNIDIRECTIONAL) {
+                    ch.close();
+                    return;
+                }
+                ch.pipeline().addLast("karma_kmc2_magic", new io.netty.handler.codec.ByteToMessageDecoder() {
+                    @Override
+                    protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {
+                        if (in.readableBytes() < 4) {
+                            return;
+                        }
+                        int magic = in.readInt();
+                        if (magic != BULK_STREAM_MAGIC) {
+                            LOGGER.warn("Closing unexpected QUIC unidirectional stream (bad magic: 0x{})", Integer.toHexString(magic));
+                            ctx.close();
+                            return;
+                        }
+                        ctx.pipeline().addAfter(ctx.name(), "karma_kmc2_framer",
+                            new LengthFieldBasedFrameDecoder(BULK_MAX_FRAME_SIZE, 0, 4, 0, 4));
+                        ctx.pipeline().addAfter("karma_kmc2_framer", "karma_kmc2_handler", new SimpleChannelInboundHandler<ByteBuf>() {
+                            @Override
+                            protected void channelRead0(ChannelHandlerContext hctx, ByteBuf frame) {
+                                Consumer<ByteBuf> receiver = ch.parent() != null ? ch.parent().attr(BULK_RECEIVER_ATTR).get() : null;
+                                if (receiver == null) {
+                                    return;
+                                }
+                                ByteBuf payload = decodeBulkFrame(hctx, frame);
+                                try {
+                                    receiver.accept(payload);
+                                } catch (Throwable t) {
+                                    LOGGER.error("Failed to dispatch KMC2 bulk chunk frame", t);
+                                } finally {
+                                    payload.release();
+                                }
+                            }
+
+                            @Override
+                            public void exceptionCaught(ChannelHandlerContext hctx, Throwable cause) {
+                                LOGGER.warn("Closing KMC2 bulk QUIC stream due to error: {}", cause.toString());
+                                hctx.close();
+                            }
+                        });
+                        ctx.pipeline().remove(this);
+                    }
+                });
+            }
+        };
     }
 
     private static FlushStrategy flushStrategy() {
@@ -305,12 +591,7 @@ public final class KarmaQuicTransport {
             }
             QuicChannel.newBootstrap(udpChannel)
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.max(1000, QUIC_CONNECT_TIMEOUT_MS))
-                .streamHandler(new ChannelInboundHandlerAdapter() {
-                    @Override
-                    public void channelActive(ChannelHandlerContext ctx) {
-                        ctx.fireChannelActive();
-                    }
-                })
+                .streamHandler(clientBulkStreamInitializer())
                 .remoteAddress(connectTarget)
                 .connect()
                 .addListener(qf -> {
