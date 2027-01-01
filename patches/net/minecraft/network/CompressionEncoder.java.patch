@@ -11,7 +11,7 @@
  
  public class CompressionEncoder extends MessageToByteEncoder<ByteBuf> {
 -    private final byte[] encodeBuf = new byte[8192];
-+    private static final String COMPRESSION_MODE = System.getProperty("karma.compression", "auto");
++    private static final String COMPRESSION_MODE = System.getProperty("karma.compression", "lz4");
 +    private static final LZ4Compressor LZ4_COMPRESSOR = "zlib".equalsIgnoreCase(COMPRESSION_MODE) ? null : LZ4Factory.fastestInstance().fastCompressor();
 +    private static final boolean DISABLE_PACKET_DEBUG = Boolean.parseBoolean(System.getProperty("neoforge.disablePacketCompressionDebug", "false"));
 +    private static final org.apache.logging.log4j.Logger LOGGER = org.apache.logging.log4j.LogManager.getLogger();

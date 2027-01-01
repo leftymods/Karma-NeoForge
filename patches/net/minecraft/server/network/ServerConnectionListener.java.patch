@@ -41,9 +41,9 @@
 +            };
 +            if (p_9712_.isAnyLocalAddress()) {
 +                // Bind IPv4 explicitly first (0.0.0.0) so IPv4 clients always connect reliably on Windows & Linux.
-+                this.channels.add(net.neoforged.neoforge.network.quic.KarmaQuicTransport.startServer(java.net.InetAddress.getByName("0.0.0.0"), p_9713_, eventloopgroup, init));
++                this.channels.addAll(net.neoforged.neoforge.network.quic.KarmaQuicTransport.startServer(java.net.InetAddress.getByName("0.0.0.0"), p_9713_, eventloopgroup, init));
 +                try {
-+                    this.channels.add(net.neoforged.neoforge.network.quic.KarmaQuicTransport.startServer(java.net.InetAddress.getByName("::"), p_9713_, eventloopgroup, init));
++                    this.channels.addAll(net.neoforged.neoforge.network.quic.KarmaQuicTransport.startServer(java.net.InetAddress.getByName("::"), p_9713_, eventloopgroup, init));
 +                } catch (Throwable t) {
 +                    LOGGER.warn("Optional IPv6 QUIC bind on [::]:{} failed (IPv4 remains active): {}", p_9713_, t.toString());
 +                }
@@ -51,7 +51,7 @@
 -                oclass = NioServerSocketChannel.class;
 -                eventloopgroup = SERVER_EVENT_GROUP.get();
 -                LOGGER.info("Using default channel type");
-+                this.channels.add(net.neoforged.neoforge.network.quic.KarmaQuicTransport.startServer(p_9712_, p_9713_, eventloopgroup, init));
++                this.channels.addAll(net.neoforged.neoforge.network.quic.KarmaQuicTransport.startServer(p_9712_, p_9713_, eventloopgroup, init));
              }
 -
 -            this.channels.add(new ServerBootstrap().channel(oclass).childHandler(new ChannelInitializer<Channel>() {

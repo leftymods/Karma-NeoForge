@@ -10,7 +10,7 @@
  public class CompressionDecoder extends ByteToMessageDecoder {
      public static final int MAXIMUM_COMPRESSED_LENGTH = 2097152;
      public static final int MAXIMUM_UNCOMPRESSED_LENGTH = 8388608;
-+    private static final String COMPRESSION_MODE = System.getProperty("karma.compression", "auto");
++    private static final String COMPRESSION_MODE = System.getProperty("karma.compression", "lz4");
 +    private static final LZ4SafeDecompressor LZ4_DECOMPRESSOR = "zlib".equalsIgnoreCase(COMPRESSION_MODE) ? null : LZ4Factory.fastestInstance().safeDecompressor();
 +
      private final Inflater inflater;
