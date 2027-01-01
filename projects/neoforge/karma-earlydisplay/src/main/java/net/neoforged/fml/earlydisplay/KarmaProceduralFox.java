@@ -223,16 +223,18 @@ public final class KarmaProceduralFox {
         "#version 150 core\n" +
         "in vec2 vUv;\n" +
         "uniform sampler2D uTex;\n" +
+        "uniform float uAlpha;\n" +
         "out vec4 oColor;\n" +
         "void main() {\n" +
         "  vec4 c = texture(uTex, vUv);\n" +
+        "  c.a *= uAlpha;\n" +
         "  if (c.a < 0.02) discard;\n" +
         "  oColor = c;\n" +
         "}\n";
 
     private static final int FBO_SIZE = 256;
-    private int fbo, fboTex, fboDepth;
-    private int quadProg, quadVao, quadVbo, uRect, uQuadTex;
+    private int fbo, fboTex, fboDepth, zTex;
+    private int quadProg, quadVao, quadVbo, uRect, uQuadTex, uQuadAlpha;
 
     private int program, uMvp, uNrmMat, uTex;
     private int texAwake, texSleep;
@@ -371,9 +373,9 @@ public final class KarmaProceduralFox {
             addMesh(leg2, new float[]{1.005f,0,-2}, new float[]{3.005f,6,0},  new float[]{2,6,-1}, uvL0, false);
             addMesh(leg3, new float[]{-3.005f,0,-2},new float[]{-1.005f,6,0}, new float[]{-2,6,-1}, uvL1, false);
 
-            // Fixed 3/4 FRONT orthographic view so the face, nose, and blinking eyes face the player cleanly
-            lookAt(viewMat, 0.98f, 0.85f, -2.05f, 0f, 0.34f, 0f, 0f, 1f, 0f);
-            ortho(projMat, -0.95f, 0.95f, -0.95f, 0.95f, -10f, 10f);
+            // Fixed 3/4 FRONT orthographic view with generous vertical headroom so break_dance tail tip never clips
+            lookAt(viewMat, 0.98f, 0.85f, -2.05f, 0f, 0.52f, 0f, 0f, 1f, 0f);
+            ortho(projMat, -1.35f, 1.35f, -1.35f, 1.35f, -10f, 10f);
             mulMat4(vpMat, projMat, viewMat);
 
             // Private 256x256 FBO with real GL_DEPTH_COMPONENT24 renderbuffer so cubes occlude properly
@@ -408,15 +410,17 @@ public final class KarmaProceduralFox {
             GL32C.glDeleteShader(qfs);
             uRect = GL32C.glGetUniformLocation(quadProg, "uRect");
             uQuadTex = GL32C.glGetUniformLocation(quadProg, "uTex");
+            uQuadAlpha = GL32C.glGetUniformLocation(quadProg, "uAlpha");
+            zTex = createPixelZTexture();
 
-            // Horizontally mirrored blit quad (matches Fox Sprite Studio default mirror mode)
+            // Horizontally mirrored blit quad so the fox faces LEFT (toward screen center)
             float[] qv = {
-                0f, 0f, 0f, 1f,
-                1f, 0f, 1f, 1f,
-                1f, 1f, 1f, 0f,
-                0f, 0f, 0f, 1f,
-                1f, 1f, 1f, 0f,
-                0f, 1f, 0f, 0f
+                0f, 0f, 1f, 1f,
+                1f, 0f, 0f, 1f,
+                1f, 1f, 0f, 0f,
+                0f, 0f, 1f, 1f,
+                1f, 1f, 0f, 0f,
+                0f, 1f, 1f, 0f
             };
             quadVao = GL32C.glGenVertexArrays();
             quadVbo = GL32C.glGenBuffers();
@@ -522,9 +526,10 @@ public final class KarmaProceduralFox {
 
         float fw = Math.max(1f, prevVp[2]);
         float fh = Math.max(1f, prevVp[3]);
-        float box = Math.max(96f, Math.min(200f, fh * 0.34f));
-        float padX = 22f;
-        float padY = 2f; // right above 1.21.1-21.1.326
+        // Larger transparent quad compensates for wider ortho bounds so the fox stays big with zero clipping
+        float box = Math.max(150f, Math.min(320f, fh * 0.53f));
+        float padX = -14f;
+        float padY = -45f; // lowers the fox down right above 1.21.1-21.1.326
         // EarlyFramebuffer is presented with Y flipped relative to bottom-left NDC, so place at top-right of FBO (= bottom-right on screen).
         float x1 = 1f - 2f * (padX / fw);
         float x0 = x1 - 2f * (box / fw);
@@ -533,11 +538,34 @@ public final class KarmaProceduralFox {
 
         GL32C.glUseProgram(quadProg);
         GL32C.glUniform4f(uRect, x0, y0, x1, y1);
+        GL32C.glUniform1f(uQuadAlpha, 1f);
         GL32C.glActiveTexture(GL32C.GL_TEXTURE0);
         GL32C.glBindTexture(GL32C.GL_TEXTURE_2D, fboTex);
         GL32C.glUniform1i(uQuadTex, 0);
         GL32C.glBindVertexArray(quadVao);
         GL32C.glDrawArrays(GL32C.GL_TRIANGLES, 0, 6);
+
+        // 3. Floating MC Pixel Zzz above sleeping fox (EarlyFramebuffer is Y-flipped)
+        if ("sleep".equals(animId) && zTex != 0) {
+            GL32C.glBindTexture(GL32C.GL_TEXTURE_2D, zTex);
+            for (int i = 0; i < 3; i++) {
+                float zp = (elapsed * 0.36f + i / 3f) % 1f;
+                float alpha = zp < 0.2f ? (zp / 0.2f) : (zp > 0.72f ? (1f - zp) / 0.28f : 1f);
+                alpha = Math.max(0f, Math.min(1f, alpha));
+                if (alpha < 0.03f) continue;
+                float sizePx = box * (0.08f + 0.045f * zp);
+                float cxPx = (fw - padX - box * 0.50f) + zp * (box * 0.16f) + sin(elapsed * 2.2f + i * 2.1f) * 3f;
+                // Y from bottom of screen (= top of EarlyFramebuffer because Y-flipped)
+                float cyPx = padY + box * 0.42f + zp * (box * 0.34f);
+                float zx0 = 1f - 2f * ((fw - cxPx + sizePx * 0.5f) / fw);
+                float zx1 = 1f - 2f * ((fw - cxPx - sizePx * 0.5f) / fw);
+                float zy1 = 1f - 2f * ((cyPx - sizePx * 0.5f) / fh);
+                float zy0 = 1f - 2f * ((cyPx + sizePx * 0.5f) / fh);
+                GL32C.glUniform4f(uRect, zx0, zy0, zx1, zy1);
+                GL32C.glUniform1f(uQuadAlpha, alpha);
+                GL32C.glDrawArrays(GL32C.GL_TRIANGLES, 0, 6);
+            }
+        }
 
         // Restore GL state completely so GlStateManager caches remain 100% accurate
         GL32C.glClearColor(prevClear[0], prevClear[1], prevClear[2], prevClear[3]);
@@ -635,10 +663,10 @@ public final class KarmaProceduralFox {
                 leg0.visible = leg1.visible = leg2.visible = leg3.visible = false;
                 float br = sin(tau);
                 bodyPivot.py = 3.05f * S;
-                bodyPivot.rx = -0.03f; bodyPivot.ry = 1.60f;
+                bodyPivot.rx = -0.03f; bodyPivot.ry = 0.72f;
                 bodyRoll.sx = 1f + 0.025f * br; bodyRoll.sy = 1f + 0.048f * br; bodyRoll.sz = 1f + 0.018f * br;
                 headPivot.py = 1.85f * S + 0.008f * (0.5f + 0.5f * sin(tau - 0.35f));
-                headPivot.rx = -0.05f + 0.018f * br; headPivot.ry = -0.63f + 0.028f * sin(tau + 0.6f); headPivot.rz = 0.10f + 0.022f * br;
+                headPivot.rx = -0.05f + 0.018f * br; headPivot.ry = -0.48f + 0.028f * sin(tau + 0.6f); headPivot.rz = 0.08f + 0.022f * br;
                 tailPivot.px = 5.0f * S; tailPivot.py = -0.78f * S; tailPivot.pz = 8.5f * S;
                 tailPivot.ry = PI - 0.21f + 0.032f * br;
                 earR.rx = earFlickR * 0.45f;
@@ -869,6 +897,37 @@ public final class KarmaProceduralFox {
             pixels.put(i + 1, (byte) Math.max(0, Math.min(255, ng)));
             pixels.put(i + 2, (byte) Math.max(0, Math.min(255, nb)));
         }
+    }
+
+    private static int createPixelZTexture() {
+        // 6x6 crisp Minecraft Pixel 'Z' (transparent background + subtle 1px bottom-right drop shadow)
+        String[] glyph = {
+            "ZZZZZ.",
+            "...Z..",
+            "..Z...",
+            ".Z....",
+            "ZZZZZ.",
+            "......"
+        };
+        int w = 6, h = 6;
+        ByteBuffer buf = BufferUtils.createByteBuffer(w * h * 4);
+        for (int y = 0; y < h; y++) {
+            int sy = h - 1 - y; // flip vertically for Y-flipped EarlyFramebuffer blit
+            for (int x = 0; x < w; x++) {
+                int sx = w - 1 - x; // flip horizontally for mirrored quadVao
+                char c = glyph[sy].charAt(sx);
+                boolean isShadow = (c != 'Z') && sy > 0 && sx > 0 && glyph[sy - 1].charAt(sx - 1) == 'Z';
+                if (c == 'Z') {
+                    buf.put((byte) 255).put((byte) 255).put((byte) 255).put((byte) 255);
+                } else if (isShadow) {
+                    buf.put((byte) 32).put((byte) 26).put((byte) 44).put((byte) 150);
+                } else {
+                    buf.put((byte) 0).put((byte) 0).put((byte) 0).put((byte) 0);
+                }
+            }
+        }
+        buf.flip();
+        return uploadNearestTexture(buf, w, h);
     }
 
     private static int uploadNearestTexture(ByteBuffer pixels, int w, int h) {
