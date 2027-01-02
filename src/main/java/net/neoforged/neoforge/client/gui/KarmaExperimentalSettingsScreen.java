@@ -17,6 +17,7 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
     private boolean customJava;
     private boolean ferrite;
     private boolean nvidium;
+    private int regionKeepDistance;
     private String cachedStatusLine1 = "";
     private String cachedStatusLine2 = "";
     private boolean noticeResetConfirmed = false;
@@ -29,6 +30,7 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
         this.customJava = KarmaBetaConfig.isCustomJavaEnabled();
         this.ferrite = KarmaBetaConfig.isFerriteModeEnabled();
         this.nvidium = KarmaBetaConfig.isNvidiumEnabled();
+        this.regionKeepDistance = KarmaBetaConfig.getRegionKeepDistance();
     }
 
     private Component betaLabel() {
@@ -45,7 +47,21 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
 
     private Component nvidiumLabel() {
         String tierLabel = net.neoforged.neoforge.client.render.KarmaRenderCapabilities.executionTier().name().replace("TIER_", "T");
-        return Component.literal("Nvidium-стиль (авто-tier): " + (nvidium ? "§aВКЛ" : "§cВЫКЛ") + " §7[" + tierLabel + "]");
+        return Component.literal("Nvidium: " + (nvidium ? "§aВКЛ" : "§cВЫКЛ") + " §7[" + tierLabel + "]");
+    }
+
+    private Component keepDistLabel() {
+        return Component.literal("Кэш: " + (regionKeepDistance > 0 ? ("§a" + regionKeepDistance + "ч") : "§7ВЫКЛ"));
+    }
+
+    private static int nextKeepDistance(int cur) {
+        return switch (cur) {
+            case 0 -> 32;
+            case 32 -> 48;
+            case 48 -> 64;
+            case 64 -> 96;
+            default -> 0;
+        };
     }
 
     @Override
@@ -95,9 +111,19 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
                             lastStatusUpdateMs = 0L;
                             b.setMessage(nvidiumLabel());
                         })
-                .tooltip(Tooltip.create(Component.literal("На Intel/старых GPU используется безопасный Tier 0 (glMultiDrawElementsBaseVertex), при любой GL-ошибке — автооткат.")))
-                .bounds(cx - 140, y0 + step * 3, 280, 20).build());
+                .tooltip(Tooltip.create(Component.literal("На Intel/старых GPU — Tier 0 BaseVertex; на RTX/новых — MDI/AZDO. При ошибке GL — автооткат.")))
+                .bounds(cx - 140, y0 + step * 3, 184, 20).build());
         nvidiumBtn.active = !net.neoforged.neoforge.client.render.KarmaTerrainBackend.wasFallbackTripped();
+
+        addRenderableWidget(Button.builder(
+                        keepDistLabel(),
+                        b -> {
+                            regionKeepDistance = nextKeepDistance(regionKeepDistance);
+                            KarmaBetaConfig.setRegionKeepDistance(regionKeepDistance);
+                            b.setMessage(keepDistLabel());
+                        })
+                .tooltip(Tooltip.create(Component.literal("Удерживать посещённые регионы 8x4x8 в VRAM за пределами дистанции сервера (до 512 МБ).")))
+                .bounds(cx + 48, y0 + step * 3, 92, 20).build());
 
         Button resetNoticeBtn = addRenderableWidget(Button.builder(
                         Component.literal(noticeResetConfirmed ? "§aПредупреждение снова будет показано" : "Снова показывать предупреждение при запуске"),

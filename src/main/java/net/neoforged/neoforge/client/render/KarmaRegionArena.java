@@ -16,10 +16,13 @@ import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.AABB;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.ARBBufferStorage;
 import org.lwjgl.opengl.ARBDirectStateAccess;
@@ -84,10 +87,18 @@ public final class KarmaRegionArena {
     private static final int INDIRECT_CMD_BYTES = 20;
 
     private static final int ERROR_CHECK_LAYER_PASSES = 120 * 3; // first 120 frames across 3 layers
+    private static final long MAX_RETAINED_VRAM_BYTES =
+            Math.max(128L, Long.getLong("karma.nvidium.maxVramMb", 1536L)) * 1024L * 1024L;
 
     private static boolean staleDrainedOnce = false;
     private static boolean loggedExternalPreError = false;
+    private static boolean loggedFirstDraw = false;
     private static int checkedLayerPasses = 0;
+    private static long totalAllocatedVramBytes = 0L;
+    private static int statRegions = 0;
+    private static int statActiveDraws = 0;
+    private static int statRetainedDraws = 0;
+    private static int statKeptTotal = 0;
 
     private static final class FreeRange {
         int offset;
@@ -102,13 +113,21 @@ public final class KarmaRegionArena {
     private static final class Slot {
         final long sectionKey;
         final RegionBuffer region;
+        final int secX;
+        final int secY;
+        final int secZ;
         int offsetVertices;
         int capVertices;
         int indexCount;
+        boolean retained;
+        long lastDrawPass;
 
-        Slot(long sectionKey, RegionBuffer region, int offsetVertices, int capVertices, int indexCount) {
+        Slot(long sectionKey, RegionBuffer region, int secX, int secY, int secZ, int offsetVertices, int capVertices, int indexCount) {
             this.sectionKey = sectionKey;
             this.region = region;
+            this.secX = secX;
+            this.secY = secY;
+            this.secZ = secZ;
             this.offsetVertices = offsetVertices;
             this.capVertices = capVertices;
             this.indexCount = indexCount;
@@ -163,6 +182,7 @@ public final class KarmaRegionArena {
         final int originBlockX;
         final int originBlockY;
         final int originBlockZ;
+        final AABB bounds;
         int vao;
         int vbo;
         int capVertices;
@@ -171,6 +191,7 @@ public final class KarmaRegionArena {
         int cmdStartIndex;
         final List<FreeRange> freeList = new ArrayList<>();
         final List<Slot> drawScratch = new ArrayList<>(32);
+        final List<Slot> retainedSlots = new ArrayList<>(16);
         boolean queuedForDraw;
 
         RegionBuffer(long regionKey, int rx, int ry, int rz) {
@@ -178,6 +199,9 @@ public final class KarmaRegionArena {
             this.originBlockX = rx << (4 + REGION_SHIFT_X);
             this.originBlockY = ry << (4 + REGION_SHIFT_Y);
             this.originBlockZ = rz << (4 + REGION_SHIFT_Z);
+            this.bounds = new AABB(
+                    originBlockX, originBlockY, originBlockZ,
+                    originBlockX + 128.0, originBlockY + 64.0, originBlockZ + 128.0);
         }
 
         boolean ensureGl() {
@@ -198,6 +222,7 @@ public final class KarmaRegionArena {
                 GlStateManager._glBindVertexArray(vao);
                 GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
                 GL15.glBufferData(GL15.GL_ARRAY_BUFFER, (long) capVertices * VERTEX_STRIDE, GL15.GL_DYNAMIC_DRAW);
+                totalAllocatedVramBytes += (long) capVertices * VERTEX_STRIDE;
                 DefaultVertexFormat.BLOCK.setupBufferState();
                 return checkGlError("ensureGl");
             } finally {
@@ -310,12 +335,14 @@ public final class KarmaRegionArena {
                     GL31.glCopyBufferSubData(GL31.GL_COPY_READ_BUFFER, GL31.GL_COPY_WRITE_BUFFER, 0L, 0L, oldBytes);
                 }
                 int oldVbo = vbo;
+                int oldCap = capVertices;
                 GlStateManager._glBindVertexArray(vao);
                 GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, newVbo);
                 DefaultVertexFormat.BLOCK.setupBufferState();
                 vbo = newVbo;
                 newVbo = 0;
                 capVertices = newCap;
+                totalAllocatedVramBytes += (long) (newCap - oldCap) * VERTEX_STRIDE;
                 GlStateManager._glDeleteBuffers(oldVbo);
                 return checkGlError("grow");
             } catch (Throwable t) {
@@ -338,10 +365,14 @@ public final class KarmaRegionArena {
                     try { GlStateManager._glDeleteBuffers(vbo); } catch (Throwable ignored) {}
                 }
             }
+            if (capVertices > 0) {
+                totalAllocatedVramBytes = Math.max(0L, totalAllocatedVramBytes - (long) capVertices * VERTEX_STRIDE);
+            }
             vao = 0;
             vbo = 0;
             freeList.clear();
             drawScratch.clear();
+            retainedSlots.clear();
             usedTop = 0;
             capVertices = 0;
             activeSlots = 0;
@@ -353,6 +384,11 @@ public final class KarmaRegionArena {
         final Long2ObjectOpenHashMap<RegionBuffer> regions = new Long2ObjectOpenHashMap<>();
         final Long2ObjectOpenHashMap<Slot> sections = new Long2ObjectOpenHashMap<>();
         final List<RegionBuffer> activeDrawRegions = new ArrayList<>();
+        long drawPassId;
+        int lastActiveDraws;
+        int lastRetainedDraws;
+        int lastRegionsDrawn;
+        int keptSlotCount;
 
         void clear() {
             for (RegionBuffer r : regions.values()) {
@@ -361,6 +397,10 @@ public final class KarmaRegionArena {
             regions.clear();
             sections.clear();
             activeDrawRegions.clear();
+            lastActiveDraws = 0;
+            lastRetainedDraws = 0;
+            lastRegionsDrawn = 0;
+            keptSlotCount = 0;
         }
     }
 
@@ -567,6 +607,7 @@ public final class KarmaRegionArena {
             // Release previous slot only after region GL handles and scratch bytes are verified.
             Slot existing = arena.sections.remove(secKey);
             if (existing != null) {
+                unretainSlot(arena, existing);
                 existing.region.free(existing.offsetVertices, existing.capVertices);
                 existing.region.activeSlots--;
                 if (existing.region != region && existing.region.activeSlots <= 0) {
@@ -611,7 +652,7 @@ public final class KarmaRegionArena {
                 }
             }
 
-            Slot slot = new Slot(secKey, region, offsetVerts, capVerts, indexCount);
+            Slot slot = new Slot(secKey, region, sx, sy, sz, offsetVerts, capVerts, indexCount);
             arena.sections.put(secKey, slot);
             region.activeSlots++;
 
@@ -750,14 +791,24 @@ public final class KarmaRegionArena {
         destroyStagingBuffer();
     }
 
-    /** Removes a section from all opaque/cutout arenas (ignores unaligned sentinel origins). */
+    /**
+     * Marks a section as retained (for Nvidium-style far region cache) when unloaded due to
+     * camera movement, or removes it immediately when keep-cache is disabled.
+     */
     public static void removeSection(BlockPos origin) {
         if (origin == null || !RenderSystem.isOnRenderThread()) return;
         if ((origin.getX() & 15) != 0 || (origin.getY() & 15) != 0 || (origin.getZ() & 15) != 0) return;
         long secKey = packSectionKey(origin.getX() >> 4, origin.getY() >> 4, origin.getZ() >> 4);
-        removeFromArena(SOLID, secKey);
-        removeFromArena(CUTOUT_MIPPED, secKey);
-        removeFromArena(CUTOUT, secKey);
+        boolean retain = KarmaTerrainBackend.isActive() && KarmaTerrainBackend.getRegionKeepDistance() > 0;
+        if (retain) {
+            retainInArena(SOLID, secKey);
+            retainInArena(CUTOUT_MIPPED, secKey);
+            retainInArena(CUTOUT, secKey);
+        } else {
+            removeFromArena(SOLID, secKey);
+            removeFromArena(CUTOUT_MIPPED, secKey);
+            removeFromArena(CUTOUT, secKey);
+        }
     }
 
     public static void removeSectionLayer(RenderType layer, BlockPos origin) {
@@ -778,9 +829,27 @@ public final class KarmaRegionArena {
         if (!presentLayers.contains(RenderType.cutout())) removeFromArena(CUTOUT, secKey);
     }
 
+    private static void retainInArena(LayerArena arena, long secKey) {
+        Slot slot = arena.sections.get(secKey);
+        if (slot != null && !slot.retained) {
+            slot.retained = true;
+            slot.region.retainedSlots.add(slot);
+            arena.keptSlotCount++;
+        }
+    }
+
+    private static void unretainSlot(LayerArena arena, Slot slot) {
+        if (slot.retained) {
+            slot.retained = false;
+            slot.region.retainedSlots.remove(slot);
+            if (arena.keptSlotCount > 0) arena.keptSlotCount--;
+        }
+    }
+
     private static void removeFromArena(LayerArena arena, long secKey) {
         Slot slot = arena.sections.remove(secKey);
         if (slot != null) {
+            unretainSlot(arena, slot);
             RegionBuffer r = slot.region;
             r.free(slot.offsetVertices, slot.capVertices);
             r.activeSlots--;
@@ -791,12 +860,43 @@ public final class KarmaRegionArena {
         }
     }
 
-    /**
-     * Renders all visible sections for an opaque/cutout layer using 1 multi-draw per 8x4x8 region.
-     * Sections missing from the arena seamlessly fall back to vanilla {@link VertexBuffer} draws.
-     *
-     * @return {@code true} if handled (caller skips vanilla loop), {@code false} to run vanilla loop.
-     */
+    private static void evictRetained(LayerArena arena, double camX, double camZ, int keepChunks) {
+        double maxDistBlocks = (keepChunks + 8) * 16.0;
+        double maxDistSq = maxDistBlocks * maxDistBlocks;
+        boolean overVram = totalAllocatedVramBytes > MAX_RETAINED_VRAM_BYTES;
+        List<Slot> toRemove = null;
+        for (RegionBuffer r : arena.regions.values()) {
+            if (r.retainedSlots.isEmpty()) continue;
+            for (int i = r.retainedSlots.size() - 1; i >= 0; i--) {
+                Slot s = r.retainedSlots.get(i);
+                double dx = (s.secX * 16.0 + 8.0) - camX;
+                double dz = (s.secZ * 16.0 + 8.0) - camZ;
+                if (dx * dx + dz * dz > maxDistSq || overVram) {
+                    if (toRemove == null) toRemove = new ArrayList<>();
+                    toRemove.add(s);
+                }
+            }
+        }
+        if (toRemove != null) {
+            if (overVram) {
+                toRemove.sort((a, b) -> {
+                    double dax = (a.secX * 16.0 + 8.0) - camX;
+                    double daz = (a.secZ * 16.0 + 8.0) - camZ;
+                    double dbx = (b.secX * 16.0 + 8.0) - camX;
+                    double dbz = (b.secZ * 16.0 + 8.0) - camZ;
+                    return Double.compare(dbx * dbx + dbz * dbz, dax * dax + daz * daz);
+                });
+            }
+            for (int i = 0; i < toRemove.size(); i++) {
+                Slot s = toRemove.get(i);
+                removeFromArena(arena, s.sectionKey);
+                if (overVram && totalAllocatedVramBytes <= (MAX_RETAINED_VRAM_BYTES * 3L) / 4L) {
+                    break;
+                }
+            }
+        }
+    }
+
     public static boolean renderLayer(
             RenderType layer,
             ObjectArrayList<SectionRenderDispatcher.RenderSection> visibleSections,
@@ -805,6 +905,23 @@ public final class KarmaRegionArena {
             double camZ,
             int uniformLoc,
             Uniform uniform
+    ) {
+        return renderLayer(layer, visibleSections, camX, camY, camZ, uniformLoc, uniform, null);
+    }
+
+    /**
+     * Renders all visible sections (plus retained far regions within {@code regionKeepDistance})
+     * for an opaque/cutout layer using 1 multi-draw per 8x4x8 region.
+     */
+    public static boolean renderLayer(
+            RenderType layer,
+            ObjectArrayList<SectionRenderDispatcher.RenderSection> visibleSections,
+            double camX,
+            double camY,
+            double camZ,
+            int uniformLoc,
+            Uniform uniform,
+            Frustum frustum
     ) {
         if (!KarmaTerrainBackend.syncEnabledAndIsActive() || !FORMAT_COMPATIBLE || !isSupportedLayer(layer) || visibleSections.isEmpty()) {
             return false;
@@ -816,6 +933,12 @@ public final class KarmaRegionArena {
 
         boolean verifyGl = checkedLayerPasses < ERROR_CHECK_LAYER_PASSES;
         boolean useDirectUniform = uniform != null && uniformLoc >= 0 && uniform.getType() == Uniform.UT_FLOAT3;
+        int keepChunks = KarmaTerrainBackend.getRegionKeepDistance();
+        long passId = ++arena.drawPassId;
+
+        if (keepChunks > 0 && (passId % 60L) == 0L) {
+            evictRetained(arena, camX, camZ, keepChunks);
+        }
 
         try {
             ensureDrawScratch();
@@ -824,6 +947,8 @@ public final class KarmaRegionArena {
 
             int globalMaxIdx = 0;
             int totalDraws = 0;
+            int activeDraws = 0;
+            int retainedDraws = 0;
 
             for (int i = 0, n = visibleSections.size(); i < n; i++) {
                 SectionRenderDispatcher.RenderSection sec = visibleSections.get(i);
@@ -832,6 +957,10 @@ public final class KarmaRegionArena {
                 long secKey = packSectionKey(o.getX() >> 4, o.getY() >> 4, o.getZ() >> 4);
                 Slot slot = arena.sections.get(secKey);
                 if (slot != null && slot.indexCount > 0 && slot.region.vao != 0 && slot.region.vbo != 0) {
+                    if (slot.retained) {
+                        unretainSlot(arena, slot);
+                    }
+                    slot.lastDrawPass = passId;
                     RegionBuffer r = slot.region;
                     if (!r.queuedForDraw) {
                         r.queuedForDraw = true;
@@ -840,12 +969,58 @@ public final class KarmaRegionArena {
                     }
                     r.drawScratch.add(slot);
                     totalDraws++;
+                    activeDraws++;
                     if (slot.indexCount > globalMaxIdx) {
                         globalMaxIdx = slot.indexCount;
                     }
                 } else {
                     vanillaFallbackScratch.add(sec);
                 }
+            }
+
+            // Nvidium-style retained far-region pass (draws previously visited chunks beyond server view distance).
+            if (keepChunks > 0 && arena.keptSlotCount > 0) {
+                double maxBlockDist = keepChunks * 16.0;
+                double maxBlockDistSq = maxBlockDist * maxBlockDist;
+                double regionRadiusPad = maxBlockDist + 160.0;
+                double regionPadSq = regionRadiusPad * regionRadiusPad;
+                for (RegionBuffer r : arena.regions.values()) {
+                    if (r.retainedSlots.isEmpty() || r.vao == 0 || r.vbo == 0) continue;
+                    double rcx = r.originBlockX + 64.0 - camX;
+                    double rcz = r.originBlockZ + 64.0 - camZ;
+                    if (rcx * rcx + rcz * rcz > regionPadSq) continue;
+                    if (frustum != null && !frustum.isVisible(r.bounds)) {
+                        continue;
+                    }
+                    for (int si = 0, sn = r.retainedSlots.size(); si < sn; si++) {
+                        Slot s = r.retainedSlots.get(si);
+                        if (s.lastDrawPass == passId || s.indexCount <= 0) continue;
+                        double dx = (s.secX * 16.0 + 8.0) - camX;
+                        double dz = (s.secZ * 16.0 + 8.0) - camZ;
+                        if (dx * dx + dz * dz > maxBlockDistSq) continue;
+                        if (!r.queuedForDraw) {
+                            r.queuedForDraw = true;
+                            r.drawScratch.clear();
+                            arena.activeDrawRegions.add(r);
+                        }
+                        r.drawScratch.add(s);
+                        totalDraws++;
+                        retainedDraws++;
+                        if (s.indexCount > globalMaxIdx) {
+                            globalMaxIdx = s.indexCount;
+                        }
+                    }
+                }
+            }
+
+            arena.lastActiveDraws = activeDraws;
+            arena.lastRetainedDraws = retainedDraws;
+            arena.lastRegionsDrawn = arena.activeDrawRegions.size();
+            if (layer == RenderType.solid()) {
+                statRegions = SOLID.lastRegionsDrawn + CUTOUT_MIPPED.lastRegionsDrawn + CUTOUT.lastRegionsDrawn;
+                statActiveDraws = SOLID.lastActiveDraws + CUTOUT_MIPPED.lastActiveDraws + CUTOUT.lastActiveDraws;
+                statRetainedDraws = SOLID.lastRetainedDraws + CUTOUT_MIPPED.lastRetainedDraws + CUTOUT.lastRetainedDraws;
+                statKeptTotal = SOLID.keptSlotCount + CUTOUT_MIPPED.keptSlotCount + CUTOUT.keptSlotCount;
             }
 
             if (!arena.activeDrawRegions.isEmpty() && totalDraws > 0 && globalMaxIdx > 0) {
@@ -978,6 +1153,19 @@ public final class KarmaRegionArena {
                 if (verifyGl) {
                     checkedLayerPasses++;
                 }
+                if (!loggedFirstDraw && totalDraws > 0) {
+                    loggedFirstDraw = true;
+                    LOGGER.info(
+                            "KarmaRegionArena: FIRST DRAW ok — tier={} gpu='{}' regions={} active={} retained={} vram={} MB keep={}ch",
+                            KarmaRenderCapabilities.executionTier(),
+                            KarmaRenderCapabilities.rendererName(),
+                            arena.lastRegionsDrawn,
+                            activeDraws,
+                            retainedDraws,
+                            String.format(Locale.ROOT, "%.1f", totalAllocatedVramBytes / (1024.0 * 1024.0)),
+                            keepChunks
+                    );
+                }
             }
 
             // Seamlessly draw any sections not yet uploaded into the arena.
@@ -1044,11 +1232,36 @@ public final class KarmaRegionArena {
         }
     }
 
+    public static String debugOverlayLine() {
+        if (KarmaTerrainBackend.wasFallbackTripped()) {
+            return "Karma: Arena FALLBACK";
+        }
+        String tier = KarmaRenderCapabilities.executionTier().name().replace("TIER_", "T");
+        if (!KarmaTerrainBackend.isActive()) {
+            return "Karma: Arena OFF (" + tier + ")";
+        }
+        double vramMb = totalAllocatedVramBytes / (1024.0 * 1024.0);
+        int keep = KarmaTerrainBackend.getRegionKeepDistance();
+        return String.format(Locale.ROOT,
+                "Karma: %s %dr/%dd kept=%d/%d %.0fMB (%dch)",
+                tier,
+                statRegions,
+                statActiveDraws + statRetainedDraws,
+                statRetainedDraws,
+                statKeptTotal,
+                vramMb,
+                keep);
+    }
+
     public static void clear() {
         if (!RenderSystem.isOnRenderThread()) return;
         SOLID.clear();
         CUTOUT_MIPPED.clear();
         CUTOUT.clear();
+        statRegions = 0;
+        statActiveDraws = 0;
+        statRetainedDraws = 0;
+        statKeptTotal = 0;
         pendingBufferUpdateBarrier = false;
     }
 

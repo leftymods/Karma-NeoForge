@@ -76,6 +76,17 @@
                      + ("release".equalsIgnoreCase(this.minecraft.getVersionType()) ? "" : "/" + this.minecraft.getVersionType())
                      + ")",
                  this.minecraft.fpsString,
+@@ -298,6 +_,10 @@
+             }
+ 
+             list.add(this.minecraft.level.dimension().location() + " FC: " + longset.size());
++            String karmaDebug = net.neoforged.neoforge.client.render.KarmaTerrainBackend.debugOverlayLine();
++            if (karmaDebug != null) {
++                list.add(karmaDebug);
++            }
+             list.add("");
+             list.add(
+                 String.format(
 @@ -509,6 +_,13 @@
              GlUtil.getRenderer(),
              GlUtil.getOpenGLVersion()

@@ -26,6 +26,7 @@ public final class KarmaBetaConfig {
     private static final String KEY_CUSTOM_JAVA = "customJavaEnabled";
     private static final String KEY_FERRITE = "ferriteModeEnabled";
     private static final String KEY_NVIDIUM = "nvidiumEnabled";
+    private static final String KEY_REGION_KEEP = "regionKeepDistance";
 
     private static volatile boolean loaded = false;
     private static volatile boolean activeIsServer = false;
@@ -34,6 +35,7 @@ public final class KarmaBetaConfig {
     private static volatile boolean customJavaEnabled = true;
     private static volatile boolean ferriteModeEnabled = true;
     private static volatile boolean nvidiumEnabled = false;
+    private static volatile int regionKeepDistance = 48;
     private static volatile Path activeFile;
     private static volatile Path failedFile;
 
@@ -79,6 +81,7 @@ public final class KarmaBetaConfig {
             customJavaEnabled = Boolean.parseBoolean(props.getProperty(KEY_CUSTOM_JAVA, "true"));
             ferriteModeEnabled = Boolean.parseBoolean(props.getProperty(KEY_FERRITE, "true"));
             nvidiumEnabled = Boolean.parseBoolean(props.getProperty(KEY_NVIDIUM, "false"));
+            regionKeepDistance = parseKeepDistance(props.getProperty(KEY_REGION_KEEP, "48"));
             if (marker == null || !Files.exists(marker)) {
                 betaEnabled = false;
                 customJavaEnabled = true;
@@ -94,6 +97,7 @@ public final class KarmaBetaConfig {
             customJavaEnabled = true;
             ferriteModeEnabled = true;
             nvidiumEnabled = false;
+            regionKeepDistance = 48;
             savedOk = save(file, isServer);
         }
         loaded = true;
@@ -111,8 +115,8 @@ public final class KarmaBetaConfig {
         if (migrated) {
             LOGGER.info("Migrated {} to defaults v5 (betaFeaturesEnabled=false, customJavaEnabled=true, ferriteModeEnabled=true)", file.getFileName());
         }
-        LOGGER.info("Loaded {} (betaFeaturesEnabled={}, hideBetaNotice={}, customJavaEnabled={}, ferriteModeEnabled={}, nvidiumEnabled={})",
-                file.getFileName(), betaEnabled, hideNotice, customJavaEnabled, ferriteModeEnabled, nvidiumEnabled);
+        LOGGER.info("Loaded {} (betaFeaturesEnabled={}, hideBetaNotice={}, customJavaEnabled={}, ferriteModeEnabled={}, nvidiumEnabled={}, regionKeepDistance={})",
+                file.getFileName(), betaEnabled, hideNotice, customJavaEnabled, ferriteModeEnabled, nvidiumEnabled, regionKeepDistance);
     }
 
     public static boolean isBetaEnabled() {
@@ -135,9 +139,26 @@ public final class KarmaBetaConfig {
         return nvidiumEnabled;
     }
 
+    public static int getRegionKeepDistance() {
+        return regionKeepDistance;
+    }
+
     public static synchronized void setNvidiumEnabled(boolean enabled) {
         nvidiumEnabled = enabled;
         saveCurrent();
+    }
+
+    public static synchronized void setRegionKeepDistance(int chunks) {
+        regionKeepDistance = Math.max(0, Math.min(128, chunks));
+        saveCurrent();
+    }
+
+    private static int parseKeepDistance(String raw) {
+        try {
+            return Math.max(0, Math.min(128, Integer.parseInt(raw.trim())));
+        } catch (Exception e) {
+            return 48;
+        }
     }
 
     public static synchronized void setBetaEnabled(boolean enabled) {
@@ -181,6 +202,7 @@ public final class KarmaBetaConfig {
             props.setProperty(KEY_FERRITE, Boolean.toString(ferriteModeEnabled));
             if (!isServer) {
                 props.setProperty(KEY_NVIDIUM, Boolean.toString(nvidiumEnabled));
+                props.setProperty(KEY_REGION_KEEP, Integer.toString(regionKeepDistance));
                 props.setProperty(KEY_HIDE_NOTICE, Boolean.toString(hideNotice));
             }
             String comment = isServer

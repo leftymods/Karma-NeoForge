@@ -37,6 +37,22 @@
              f2 /= (float)livingentity.hurtDuration;
              f2 = Mth.sin(f2 * f2 * f2 * f2 * (float) Math.PI);
              float f3 = livingentity.getHurtDir();
+@@ -980,7 +_,14 @@
+     }
+ 
+     public float getDepthFar() {
+-        return this.renderDistance * 4.0F;
++        float baseFar = this.renderDistance * 4.0F;
++        if (net.neoforged.neoforge.client.render.KarmaTerrainBackend.isActive()) {
++            int keepBlocks = net.neoforged.neoforge.client.render.KarmaTerrainBackend.getRegionKeepDistance() * 16;
++            if (keepBlocks > 0) {
++                return Math.max(baseFar, keepBlocks * 1.5F);
++            }
++        }
++        return baseFar;
+     }
+ 
+     public static float getNightVisionScale(LivingEntity p_109109_, float p_109110_) {
 @@ -1036,12 +_,12 @@
                      (float)((double)window.getHeight() / window.getGuiScale()),
                      0.0F,

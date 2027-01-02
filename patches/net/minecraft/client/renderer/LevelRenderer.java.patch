@@ -53,7 +53,7 @@
          if (this.level != null) {
              this.graphicsChanged();
              this.level.clearTintCaches();
-@@ -942,9 +_,11 @@
+@@ -942,18 +_,23 @@
          RenderSystem.clear(16640, Minecraft.ON_OSX);
          float f1 = p_109605_.getRenderDistance();
          boolean flag1 = this.minecraft.level.effects().isFoggyAt(Mth.floor(d0), Mth.floor(d1)) || this.minecraft.gui.getBossOverlay().shouldCreateWorldFog();
@@ -63,9 +63,12 @@
          this.renderSky(p_254120_, p_323920_, f, p_109604_, flag1, () -> FogRenderer.setupFog(p_109604_, FogRenderer.FogMode.FOG_SKY, f1, flag1, f));
 +        net.neoforged.neoforge.client.ClientHooks.dispatchRenderStage(net.neoforged.neoforge.client.event.RenderLevelStageEvent.Stage.AFTER_SKY, this, null, p_254120_, p_323920_, this.ticks, p_109604_, frustum);
          profilerfiller.popPush("fog");
-         FogRenderer.setupFog(p_109604_, FogRenderer.FogMode.FOG_TERRAIN, Math.max(f1, 32.0F), flag1, f);
+-        FogRenderer.setupFog(p_109604_, FogRenderer.FogMode.FOG_TERRAIN, Math.max(f1, 32.0F), flag1, f);
++        float karmaFogDist = net.neoforged.neoforge.client.render.KarmaTerrainBackend.getEffectiveFogDistance(Math.max(f1, 32.0F));
++        FogRenderer.setupFog(p_109604_, FogRenderer.FogMode.FOG_TERRAIN, karmaFogDist, flag1, f);
          profilerfiller.popPush("terrain_setup");
-@@ -953,7 +_,9 @@
+         this.setupRender(p_109604_, frustum, flag, this.minecraft.player.isSpectator());
+         profilerfiller.popPush("compile_sections");
          this.compileSections(p_109604_);
          profilerfiller.popPush("terrain");
          this.renderSectionLayer(RenderType.solid(), d0, d1, d2, p_254120_, p_323920_);
@@ -224,7 +227,7 @@
          Uniform uniform = shaderinstance.CHUNK_OFFSET;
 +        int uniformLoc = uniform != null ? uniform.getLocation() : -1;
 +        boolean karmaArenaRendered = net.neoforged.neoforge.client.render.KarmaRegionArena.renderLayer(
-+                p_294513_, this.visibleSections, p_295577_, p_294761_, p_294297_, uniformLoc, uniform);
++                p_294513_, this.visibleSections, p_295577_, p_294761_, p_294297_, uniformLoc, uniform, this.getFrustum());
  
 -        while (flag1 ? objectlistiterator.hasNext() : objectlistiterator.hasPrevious()) {
 +        while (!karmaArenaRendered && (flag1 ? objectlistiterator.hasNext() : objectlistiterator.hasPrevious())) {

@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import java.nio.ByteBuffer;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 import net.minecraft.client.Minecraft;
 import net.neoforged.neoforge.internal.KarmaRustRuntime;
 import org.lwjgl.opengl.ARBMultiDrawIndirect;
@@ -32,6 +33,8 @@ public final class KarmaTerrainBackend {
     private static volatile boolean fallbackTriggered = false;
     private static volatile boolean runtimeEnabled = false;
     private static volatile BooleanSupplier enabledSupplier = null;
+    private static volatile IntSupplier regionKeepDistanceSupplier = null;
+    private static volatile int runtimeRegionKeepDistance = 0;
     private static volatile boolean lastSyncedEnabled = false;
     private static volatile boolean rebuildPending = false;
 
@@ -52,6 +55,30 @@ public final class KarmaTerrainBackend {
     public static void setEnabledSupplier(BooleanSupplier supplier) {
         enabledSupplier = supplier;
         syncEnabledState();
+    }
+
+    public static void setRegionKeepDistanceSupplier(IntSupplier supplier) {
+        regionKeepDistanceSupplier = supplier;
+    }
+
+    public static int getRegionKeepDistance() {
+        if (!isActive()) return 0;
+        IntSupplier sup = regionKeepDistanceSupplier;
+        int val = sup != null ? sup.getAsInt() : runtimeRegionKeepDistance;
+        return Math.max(0, Math.min(128, val));
+    }
+
+    public static float getEffectiveFogDistance(float vanillaDistance) {
+        if (!isActive()) return vanillaDistance;
+        int keepBlocks = getRegionKeepDistance() * 16;
+        return keepBlocks > 0 ? Math.max(vanillaDistance, (float) keepBlocks) : vanillaDistance;
+    }
+
+    public static String debugOverlayLine() {
+        if (KarmaRenderCapabilities.hardwareTier() == KarmaRenderCapabilities.Tier.OFF && !fallbackTriggered) {
+            return null;
+        }
+        return KarmaRegionArena.debugOverlayLine();
     }
 
     /**
@@ -98,6 +125,9 @@ public final class KarmaTerrainBackend {
         boolean current = isEnabled();
         if (current != lastSyncedEnabled) {
             lastSyncedEnabled = current;
+            LOGGER.info("KarmaTerrain: active={} (exec={}, hardware={}, fallback={})",
+                    current && !fallbackTriggered, KarmaRenderCapabilities.executionTier(),
+                    KarmaRenderCapabilities.hardwareTier(), fallbackTriggered);
             if (!fallbackTriggered) {
                 if (!current && RenderSystem.isOnRenderThread()) {
                     KarmaRegionArena.clear();
