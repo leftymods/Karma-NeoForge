@@ -213,21 +213,6 @@ neoDev {
             }
             systemProperty("max.bg.threads", "4")
             systemProperty("karma.chunkDecodeThreads", "3")
-            def karmaExpFile = gameDirectory.file("config/karma-experimental.properties").get().asFile
-            def karmaZinkDll = gameDirectory.file("karma-vulkan/opengl32.dll").get().asFile
-            if (karmaExpFile.isFile() && karmaZinkDll.isFile()) {
-                def kp = new Properties()
-                karmaExpFile.withInputStream { kp.load(it) }
-                if (Boolean.parseBoolean(kp.getProperty("vulkanEnabled", "true"))) {
-                    def oldPath = System.getenv("PATH") ?: ""
-                    environment("PATH", karmaZinkDll.parentFile.absolutePath + File.pathSeparator + oldPath)
-                    environment("GALLIUM_DRIVER", "zink")
-                    environment("ZINK_DESCRIPTORS", "lazy")
-                    environment("ZINK_HANG_ABORT", "0")
-                    systemProperty("org.lwjgl.opengl.libname", karmaZinkDll.absolutePath)
-                    systemProperty("karma.vulkan.zink", "true")
-                }
-            }
     }
 
     server {

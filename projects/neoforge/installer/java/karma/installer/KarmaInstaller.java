@@ -21,6 +21,12 @@ public final class KarmaInstaller {
     private static final String PACK = "mmc-pack.json";
     private static final String PATCH = "patches/net.neoforged.json";
     private static final List<String> CONFLICTS = Arrays.asList("net.minecraftforge", "net.fabricmc.fabric-loader", "org.quiltmc.quilt-loader", "com.mumfrey.liteloader");
+    private static final Set<String> ALLOWED_DOWNLOAD_HOSTS = new HashSet<String>(Arrays.asList(
+            "github.com",
+            "api.github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com"
+    ));
 
     public static void main(String[] args) throws Exception {
         if (args.length == 2 && "--install-prism".equals(args[0])) {
@@ -170,8 +176,37 @@ public final class KarmaInstaller {
         Path tmp = Files.createTempFile(target.getParent(), "karma-", ".tmp");
         try {
             Files.write(tmp, object.toString().getBytes(StandardCharsets.UTF_8));
-            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            moveReplace(tmp, target);
         } finally { Files.deleteIfExists(tmp); }
+    }
+
+    private static void moveReplace(Path src, Path dst) throws IOException {
+        try {
+            Files.move(src, dst, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static boolean isAllowedDownloadUrl(String url) {
+        if (url == null || url.trim().isEmpty()) return false;
+        try {
+            java.net.URI uri = java.net.URI.create(url);
+            if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
+            String host = uri.getHost();
+            if (host == null) return false;
+            String lower = host.toLowerCase(Locale.ROOT);
+            if (ALLOWED_DOWNLOAD_HOSTS.contains(lower)) return true;
+            String extra = System.getProperty("karma.ota.allowedHosts", "");
+            if (!extra.trim().isEmpty()) {
+                for (String h : extra.split(",")) {
+                    if (lower.equals(h.trim().toLowerCase(Locale.ROOT))) return true;
+                }
+            }
+            return false;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private static void installPrism(Path instance) throws Exception {
@@ -235,14 +270,14 @@ public final class KarmaInstaller {
             if (jar.getJarEntry(entry) == null) throw new IOException("Установщик не содержит universal.jar");
             Files.createDirectories(store);
             Path installer = store.resolve(prefix + "installer.jar"), universal = store.resolve(prefix + "universal.jar");
-            if (!self.equals(installer)) copy(Files.newInputStream(self), installer);
+            if (!Files.exists(installer) || !Files.isSameFile(self, installer)) copy(Files.newInputStream(self), installer);
             copy(jar.getInputStream(jar.getJarEntry(entry)), universal);
             files.add(local(installer, version, "installer"));
             files.add(local(universal, version, "universal"));
-            files = extractBundledJar(jar, instance, files,
+            files = extractBundledJar(jar, instance, patch, files,
                     "net/neoforged/fancymodloader/earlydisplay/4.0.45-karma/earlydisplay-4.0.45-karma.jar",
                     "net.neoforged.fancymodloader:earlydisplay:4.0.45-karma", "4.0.45-karma", "earlydisplay");
-            files = extractBundledJar(jar, instance, files,
+            files = extractBundledJar(jar, instance, patch, files,
                     "cpw/mods/modlauncher/11.0.5-karma/modlauncher-11.0.5-karma.jar",
                     "cpw.mods:modlauncher:11.0.5-karma", "11.0.5-karma", "modlauncher");
         }
@@ -305,6 +340,10 @@ public final class KarmaInstaller {
             tmp = Files.createTempFile(gameDir, "karma-zink-dl-", ".zip");
             String current = urlStr;
             for (int redirects = 0; redirects < 6; redirects++) {
+                if (!isAllowedDownloadUrl(current)) {
+                    System.out.println("Karma Zink download blocked disallowed URL: " + current);
+                    break;
+                }
                 HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
                 conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(10000);
@@ -315,7 +354,12 @@ public final class KarmaInstaller {
                     String loc = conn.getHeaderField("Location");
                     conn.disconnect();
                     if (loc == null || loc.trim().isEmpty()) break;
-                    current = new URL(new URL(current), loc).toString();
+                    String next = new URL(new URL(current), loc).toString();
+                    if (!isAllowedDownloadUrl(next)) {
+                        System.out.println("Karma Zink redirect blocked disallowed URL: " + next);
+                        break;
+                    }
+                    current = next;
                     continue;
                 }
                 if (code != 200) {
@@ -357,13 +401,20 @@ public final class KarmaInstaller {
         try (InputStream in = zip.getInputStream(found)) {
             Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
             if (Files.size(tmp) < minSize) throw new IOException("Unexpected size for " + fileName + ": " + Files.size(tmp));
-            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            moveReplace(tmp, target);
         } finally {
             Files.deleteIfExists(tmp);
         }
     }
 
-    private static JsonArray extractBundledJar(JarFile jar, Path instance, JsonArray files, String relPath, String coord, String ver, String classifier) throws Exception {
+    private static boolean hasField(JsonObject obj, String key) {
+        for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+            if (key.equals(entry.getKey())) return true;
+        }
+        return false;
+    }
+
+    private static JsonArray extractBundledJar(JarFile jar, Path instance, JsonObject patch, JsonArray files, String relPath, String coord, String ver, String classifier) throws Exception {
         JarEntry je = jar.getJarEntry("maven/" + relPath);
         if (je == null) return files;
         Path target = instance.resolve("custom-libraries").resolve(relPath);
@@ -372,9 +423,25 @@ public final class KarmaInstaller {
         JsonObject lib = local(target, ver, classifier);
         lib.addProperty("name", coord);
         lib.getAsJsonObject("downloads").getAsJsonObject("artifact").addProperty("path", relPath);
+        JsonArray libs = field(patch, "libraries").getAsJsonArray();
+        JsonArray replacedLibs = new JsonArray();
+        boolean foundInLibs = false;
+        for (JsonElement le : libs) {
+            if (le.isJsonObject() && hasField(le.getAsJsonObject(), "name") && coord.equals(value(le.getAsJsonObject(), "name"))) {
+                if (!foundInLibs) {
+                    replacedLibs.add(JsonParser.parseReader(new StringReader(lib.toString())).getAsJsonObject());
+                    foundInLibs = true;
+                }
+            } else {
+                replacedLibs.add(le);
+            }
+        }
+        if (foundInLibs) {
+            patch.add("libraries", replacedLibs);
+        }
         JsonArray replaced = new JsonArray();
         for (JsonElement fe : files) {
-            if (!coord.equals(value(fe.getAsJsonObject(), "name"))) {
+            if (!(fe.isJsonObject() && hasField(fe.getAsJsonObject(), "name") && coord.equals(value(fe.getAsJsonObject(), "name")))) {
                 replaced.add(fe);
             }
         }
@@ -387,11 +454,7 @@ public final class KarmaInstaller {
             Path tmp = Files.createTempFile(target.getParent(), "karma-", ".tmp");
             try {
                 Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
-                try {
-                    Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-                }
+                moveReplace(tmp, target);
             } finally { Files.deleteIfExists(tmp); }
         }
     }

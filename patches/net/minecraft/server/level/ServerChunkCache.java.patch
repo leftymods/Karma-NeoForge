@@ -39,11 +39,12 @@
              profilerfiller.push("pollingChunks");
              profilerfiller.push("filteringLoadedChunks");
 -            List<ServerChunkCache.ChunkAndHolder> list = Lists.newArrayListWithCapacity(this.chunkMap.size());
+-
+-            for (ChunkHolder chunkholder : this.chunkMap.getChunks()) {
 +            List<ServerChunkCache.ChunkAndHolder> list = this.reusableTickingChunks;
 +            list.clear();
- 
--            for (ChunkHolder chunkholder : this.chunkMap.getChunks()) {
-+            for (ChunkHolder chunkholder : this.chunkMap.rawVisibleChunks()) {
++            try {
++                for (ChunkHolder chunkholder : this.chunkMap.rawVisibleChunks()) {
                  LevelChunk levelchunk = chunkholder.getTickingChunk();
                  if (levelchunk != null) {
 -                    list.add(new ServerChunkCache.ChunkAndHolder(levelchunk, chunkholder));
@@ -101,16 +102,20 @@
                              this.level.tickChunk(levelchunk1, k);
                          }
                      }
-@@ -375,7 +_,11 @@
+@@ -374,8 +_,14 @@
+                 }
              }
  
-             profilerfiller.popPush("broadcast");
+-            profilerfiller.popPush("broadcast");
 -            list.forEach(p_184022_ -> p_184022_.holder.broadcastChanges(p_184022_.chunk));
-+            for (int idx = 0, size = list.size(); idx < size; idx++) {
-+                ServerChunkCache.ChunkAndHolder cah = list.get(idx);
-+                cah.holder.broadcastChanges(cah.chunk);
++                profilerfiller.popPush("broadcast");
++                for (int idx = 0, size = list.size(); idx < size; idx++) {
++                    ServerChunkCache.ChunkAndHolder cah = list.get(idx);
++                    cah.holder.broadcastChanges(cah.chunk);
++                }
++            } finally {
++                list.clear();
 +            }
-+            list.clear();
              profilerfiller.pop();
              profilerfiller.pop();
          }

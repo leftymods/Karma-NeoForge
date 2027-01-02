@@ -31,15 +31,19 @@ public final class KarmaSignature {
 
     public static PublicKey loadPinnedPublicKey() {
         boolean explicitProp = false;
+        boolean resourcePresent = false;
         String raw = System.getProperty("karma.ota.pubkey");
         if (raw != null && !raw.isBlank()) {
             explicitProp = true;
         } else {
             try (InputStream in = KarmaSignature.class.getResourceAsStream(KEY_RESOURCE)) {
                 if (in != null) {
+                    resourcePresent = true;
                     raw = new String(in.readAllBytes(), StandardCharsets.UTF_8);
                 }
-            } catch (IOException ignored) {}
+            } catch (IOException e) {
+                throw new IllegalStateException("Failed to read pinned Karma OTA Ed25519 public key resource: " + e.getMessage(), e);
+            }
         }
         if (raw == null) return null;
         if (!raw.isEmpty() && raw.charAt(0) == '\uFEFF') {
@@ -47,8 +51,8 @@ public final class KarmaSignature {
         }
         String clean = raw.replaceAll("\\s+", "");
         if (clean.isEmpty()) {
-            if (explicitProp) {
-                throw new IllegalStateException("Explicit -Dkarma.ota.pubkey is empty after trimming");
+            if (explicitProp || resourcePresent || isSignatureRequired()) {
+                throw new IllegalStateException("Pinned Karma OTA Ed25519 public key is empty after trimming");
             }
             return null;
         }
@@ -60,10 +64,7 @@ public final class KarmaSignature {
             return KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(spki));
         } catch (Exception e) {
             LOGGER.warn("Invalid pinned Karma OTA Ed25519 public key: {}", e.toString());
-            if (explicitProp || isSignatureRequired()) {
-                throw new IllegalStateException("Invalid pinned Karma OTA Ed25519 public key: " + e.getMessage(), e);
-            }
-            return null;
+            throw new IllegalStateException("Invalid pinned Karma OTA Ed25519 public key: " + e.getMessage(), e);
         }
     }
 
@@ -72,7 +73,7 @@ public final class KarmaSignature {
     }
 
     public static boolean verifyFile(Path file, byte[] signatureBytes, PublicKey key) throws IOException {
-        if (key == null || signatureBytes == null || signatureBytes.length == 0) {
+        if (key == null || signatureBytes == null || signatureBytes.length != 64) {
             return false;
         }
         try {

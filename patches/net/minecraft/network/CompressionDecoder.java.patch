@@ -1,6 +1,6 @@
 --- a/net/minecraft/network/CompressionDecoder.java
 +++ b/net/minecraft/network/CompressionDecoder.java
-@@ -8,18 +_,29 @@
+@@ -8,18 +_,37 @@
  import java.util.List;
  import java.util.zip.DataFormatException;
  import java.util.zip.Inflater;
@@ -10,10 +10,14 @@
  public class CompressionDecoder extends ByteToMessageDecoder {
      public static final int MAXIMUM_COMPRESSED_LENGTH = 2097152;
      public static final int MAXIMUM_UNCOMPRESSED_LENGTH = 8388608;
+-    private final Inflater inflater;
 +    private static final String COMPRESSION_MODE = System.getProperty("karma.compression", "lz4");
 +    private static final LZ4SafeDecompressor LZ4_DECOMPRESSOR = "zlib".equalsIgnoreCase(COMPRESSION_MODE) ? null : LZ4Factory.fastestInstance().safeDecompressor();
 +
-     private final Inflater inflater;
++    private static final long LZ4_MAX_EXPANSION_RATIO = 64L;
++    private static final long LZ4_MIN_EXPANSION_BUDGET = 65536L;
++
++    private Inflater inflater;
      private int threshold;
      private boolean validateDecompressed;
  
@@ -23,15 +27,20 @@
 +        return ctx.channel() instanceof io.netty.incubator.codec.quic.QuicStreamChannel;
 +    }
 +
++    private void ensureInflater() {
++        if (this.inflater == null) {
++            this.inflater = new Inflater();
++        }
++    }
++
      public CompressionDecoder(int p_182675_, boolean p_182676_) {
          this.threshold = p_182675_;
          this.validateDecompressed = p_182676_;
 -        this.inflater = new Inflater();
-+        this.inflater = "lz4".equalsIgnoreCase(COMPRESSION_MODE) ? null : new Inflater();
      }
  
      @Override
-@@ -39,26 +_,75 @@
+@@ -39,26 +_,86 @@
                      }
                  }
  
@@ -44,6 +53,7 @@
 +                    return;
 +                }
 +
++                this.ensureInflater();
 +                ByteBuf scratch = null;
 +                ByteBuf bytebuf;
 +                try {
@@ -66,6 +76,16 @@
 -            bytebuffer = p_296004_.nioBuffer();
 +    private ByteBuf inflateLz4(ChannelHandlerContext ctx, ByteBuf in, int uncompressedLength) {
 +        int compressedLength = in.readableBytes();
++        if (uncompressedLength <= 0 || uncompressedLength > MAXIMUM_UNCOMPRESSED_LENGTH) {
++            throw new DecoderException(
++                "Badly compressed packet - invalid LZ4 uncompressed length " + uncompressedLength
++            );
++        }
++        if (compressedLength <= 0 || (long) uncompressedLength > Math.max(LZ4_MIN_EXPANSION_BUDGET, compressedLength * LZ4_MAX_EXPANSION_RATIO)) {
++            throw new DecoderException(
++                "Badly compressed packet - rejected LZ4 expansion ratio (compressed=" + compressedLength + ", uncompressed=" + uncompressedLength + ")"
++            );
++        }
 +        ByteBuf out = ctx.alloc().directBuffer(uncompressedLength);
 +        ByteBuf scratch = null;
 +        try {
@@ -120,7 +140,7 @@
      }
  
      private ByteBuf inflate(ChannelHandlerContext p_295791_, int p_295281_) throws DataFormatException {
-@@ -80,6 +_,13 @@
+@@ -80,6 +_,14 @@
          } catch (Exception exception) {
              bytebuf.release();
              throw exception;
@@ -131,6 +151,7 @@
 +    protected void handlerRemoved0(ChannelHandlerContext ctx) {
 +        if (this.inflater != null) {
 +            this.inflater.end();
++            this.inflater = null;
          }
      }
  

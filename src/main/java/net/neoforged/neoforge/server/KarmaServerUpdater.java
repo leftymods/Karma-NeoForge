@@ -35,23 +35,44 @@ public final class KarmaServerUpdater {
             .connectTimeout(Duration.ofSeconds(5))
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
+    private static final java.util.concurrent.ExecutorService UPDATE_EXECUTOR =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "karma-server-updater");
+                t.setDaemon(true);
+                return t;
+            });
     private static volatile boolean started;
 
     private KarmaServerUpdater() {}
 
     private static java.util.List<Path> launchFiles(Path root, String current) {
-        Path dir = root.resolve("libraries/net/neoforged/neoforge").resolve(current);
-        return java.util.List.of(root.resolve("run.bat"), root.resolve("run.sh"), dir.resolve("win_args.txt"), dir.resolve("unix_args.txt"));
+        Path libs = root.resolve("libraries");
+        Path dir = libs.resolve("net/neoforged/neoforge").resolve(current);
+        return java.util.List.of(
+                root.resolve("run.bat"),
+                root.resolve("run.sh"),
+                dir.resolve("win_args.txt"),
+                dir.resolve("unix_args.txt"),
+                libs.resolve(KarmaDownload.EARLYDISPLAY_REL),
+                libs.resolve(KarmaDownload.MODLAUNCHER_REL)
+        );
     }
 
     static void watchStartup(MinecraftServer server) {
         Path root = server.getServerDirectory();
+        String cur = normalize(currentVersion());
         try {
             Path previous = root.resolve("karma-updates/previous-version");
-            if (!Files.isRegularFile(previous)) return;
+            if (!Files.isRegularFile(previous)) {
+                net.neoforged.neoforge.internal.KarmaTrial.clearStalePendingIfFailed(root, cur);
+                return;
+            }
             String old = Files.readString(previous).trim();
             KarmaDownload.validateVersion(old);
-            net.neoforged.neoforge.internal.KarmaTrial.watch(root, normalize(currentVersion()), launchFiles(root, old));
+            net.neoforged.neoforge.internal.KarmaTrial.watch(root, cur, launchFiles(root, old));
+            if (!Files.exists(root.resolve("karma-updates/trial/pending"))) {
+                Files.deleteIfExists(previous);
+            }
         } catch (Exception e) {
             LOGGER.warn("Cannot arm Karma rollback", e);
         }
@@ -64,12 +85,21 @@ public final class KarmaServerUpdater {
         String url = System.getProperty("karma.updateUrl", DEFAULT_URL);
         if (url.isBlank() || "off".equalsIgnoreCase(url) || "false".equalsIgnoreCase(url)) return;
         Path serverDir = server.getServerDirectory().toAbsolutePath().normalize();
-        CompletableFuture.runAsync(() -> checkAndInstall(url, serverDir));
+        CompletableFuture.runAsync(() -> checkAndInstall(url, serverDir), UPDATE_EXECUTOR);
     }
 
     static void confirmOnShutdown(MinecraftServer server) {
         Path root = server.getServerDirectory();
         net.neoforged.neoforge.internal.KarmaTrial.confirmOnShutdown(root, normalize(currentVersion()));
+        try {
+            Path pending = root.resolve("karma-updates/trial/pending");
+            Path previous = root.resolve("karma-updates/previous-version");
+            if (!Files.exists(pending) && Files.isRegularFile(previous)) {
+                Files.deleteIfExists(previous);
+            }
+        } catch (Exception e) {
+            LOGGER.debug("Karma server update could not clean stale previous-version marker: {}", e.toString());
+        }
     }
 
     private static void checkAndInstall(String url, Path serverDir) {
@@ -110,6 +140,7 @@ public final class KarmaServerUpdater {
             Files.createDirectories(updates);
             Path failed = updates.resolve("trial/failed");
             if (Files.exists(failed) && latest.equals(Files.readString(failed).trim())) return;
+            net.neoforged.neoforge.internal.KarmaTrial.clearStalePendingIfFailed(serverDir, current);
             if (Files.exists(updates.resolve("trial/pending"))) {
                 LOGGER.warn("Karma server update {} skipped: trial already pending ({}).", tag, Files.readString(updates.resolve("trial/pending")).trim());
                 return;
@@ -140,8 +171,17 @@ public final class KarmaServerUpdater {
                 LOGGER.info("Karma server update {} staged {} bundled karma-maven jar(s).", tag, stagedLibs.size());
             }
 
-            Files.writeString(updates.resolve("previous-version"), current);
-            net.neoforged.neoforge.internal.KarmaTrial.snapshot(serverDir, latest, launchFiles(serverDir, current));
+            java.util.List<Path> rollbackTargets = launchFiles(serverDir, current);
+            Path prevMarker = updates.resolve("previous-version");
+            net.neoforged.neoforge.internal.KarmaTrial.snapshot(serverDir, latest, rollbackTargets);
+            try {
+                Path prevTmp = updates.resolve("previous-version.karma.tmp");
+                Files.writeString(prevTmp, current, java.nio.charset.StandardCharsets.UTF_8);
+                KarmaDownload.moveReplace(prevTmp, prevMarker);
+            } catch (Exception writePrevFail) {
+                net.neoforged.neoforge.internal.KarmaTrial.rollback(serverDir, latest, rollbackTargets);
+                throw writePrevFail;
+            }
             Path installLog = updates.resolve("server-install.log");
             boolean ok = runInstaller(serverDir, stagedInstaller, installLog, true);
             if (!ok) {
@@ -150,12 +190,15 @@ public final class KarmaServerUpdater {
             }
             Path installedServerJar = newDir.resolve("neoforge-" + latest + "-server.jar");
             if (!ok || !Files.isRegularFile(installedServerJar)) {
-                net.neoforged.neoforge.internal.KarmaTrial.rollback(serverDir, latest, launchFiles(serverDir, current));
-                Files.deleteIfExists(updates.resolve("previous-version"));
+                net.neoforged.neoforge.internal.KarmaTrial.rollback(serverDir, latest, rollbackTargets);
+                Files.deleteIfExists(prevMarker);
                 for (Path src : stagedLibs.keySet()) Files.deleteIfExists(src);
                 LOGGER.warn("Karma update {} install failed (exit/log: {}). Rolled back launch files; staged jars kept in {}", tag, installLog, updates);
                 return;
             }
+            Path instTmp = newDir.resolve("neoforge-" + latest + "-installer.jar.karma.tmp");
+            Files.copy(stagedInstaller, instTmp, StandardCopyOption.REPLACE_EXISTING);
+            KarmaDownload.moveReplace(instTmp, newDir.resolve("neoforge-" + latest + "-installer.jar"));
             if (!stagedLibs.isEmpty()) {
                 applyStagedLibsOnServer(serverDir, updates, stagedLibs);
             }
@@ -167,9 +210,13 @@ public final class KarmaServerUpdater {
             for (String argsName : new String[] { "unix_args.txt", "win_args.txt" }) {
                 Path newArgs = newDir.resolve(argsName);
                 if (Files.isRegularFile(newArgs)) {
+                    Path dstArgs = currentDir.resolve(argsName);
+                    Path tmpArgs = dstArgs.resolveSibling(argsName + ".karma.tmp");
                     try {
-                        Files.copy(newArgs, currentDir.resolve(argsName), StandardCopyOption.REPLACE_EXISTING);
+                        Files.copy(newArgs, tmpArgs, StandardCopyOption.REPLACE_EXISTING);
+                        KarmaDownload.moveReplace(tmpArgs, dstArgs);
                     } catch (Exception e) {
+                        try { Files.deleteIfExists(tmpArgs); } catch (Exception ignored) {}
                         LOGGER.debug("Karma server update could not update {} args shim: {}", argsName, e.toString());
                     }
                 }
@@ -201,20 +248,59 @@ public final class KarmaServerUpdater {
             sb.append("$ErrorActionPreference='Stop'\n");
             sb.append("$pidToWait=").append(ProcessHandle.current().pid()).append("\n");
             sb.append("$log='").append(log.toAbsolutePath().toString().replace("'", "''")).append("'\n");
+            sb.append("$script:applied = @()\n");
+            sb.append("function Apply-Atomic([string]$src, [string]$dst) {\n");
+            sb.append("  $dir = Split-Path -Parent $dst\n");
+            sb.append("  if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }\n");
+            sb.append("  $tmp = $dst + '.karma.tmp'\n");
+            sb.append("  $bak = $dst + '.karma.bak'\n");
+            sb.append("  for ($i = 0; $i -lt 5; $i++) {\n");
+            sb.append("    try {\n");
+            sb.append("      Copy-Item -LiteralPath $src -Destination $tmp -Force\n");
+            sb.append("      if (Test-Path -LiteralPath $dst) {\n");
+            sb.append("        if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force }\n");
+            sb.append("        [System.IO.File]::Replace($tmp, $dst, $bak, $true)\n");
+            sb.append("        $script:applied += [PSCustomObject]@{ Dst = $dst; Bak = $bak; Existed = $true }\n");
+            sb.append("      } else {\n");
+            sb.append("        [System.IO.File]::Move($tmp, $dst)\n");
+            sb.append("        $script:applied += [PSCustomObject]@{ Dst = $dst; Bak = $null; Existed = $false }\n");
+            sb.append("      }\n");
+            sb.append("      return\n");
+            sb.append("    } catch {\n");
+            sb.append("      if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }\n");
+            sb.append("      if ($i -eq 4) { throw }\n");
+            sb.append("      Start-Sleep -Milliseconds (300 * ($i + 1))\n");
+            sb.append("    }\n");
+            sb.append("  }\n");
+            sb.append("}\n");
             sb.append("try {\n");
             sb.append("  Wait-Process -Id $pidToWait -ErrorAction SilentlyContinue\n");
             sb.append("  Start-Sleep -Milliseconds 600\n");
             for (var entry : stagedLibs.entrySet()) {
                 String s = entry.getKey().toAbsolutePath().toString().replace("'", "''");
                 String d = entry.getValue().toAbsolutePath().toString().replace("'", "''");
-                sb.append("  $dst='").append(d).append("'\n");
-                sb.append("  $dir=Split-Path -Parent $dst; if(-not (Test-Path -LiteralPath $dir)){ New-Item -ItemType Directory -Path $dir -Force | Out-Null }\n");
-                sb.append("  $tmp=$dst+'.karma.tmp'; Copy-Item -LiteralPath '").append(s).append("' -Destination $tmp -Force\n");
-                sb.append("  if(Test-Path -LiteralPath $dst){ [System.IO.File]::Replace($tmp, $dst, $null, $true) } else { [System.IO.File]::Move($tmp, $dst) }\n");
+                sb.append("  Apply-Atomic '").append(s).append("' '").append(d).append("'\n");
+            }
+            for (var entry : stagedLibs.entrySet()) {
+                String s = entry.getKey().toAbsolutePath().toString().replace("'", "''");
                 sb.append("  Remove-Item -LiteralPath '").append(s).append("' -Force -ErrorAction SilentlyContinue\n");
             }
+            sb.append("  foreach ($item in $script:applied) { if ($item.Bak -and (Test-Path -LiteralPath $item.Bak)) { Remove-Item -LiteralPath $item.Bak -Force -ErrorAction SilentlyContinue } }\n");
             sb.append("  Add-Content -LiteralPath $log -Encoding UTF8 -Value ('OK ' + (Get-Date -Format o))\n");
-            sb.append("} catch { Add-Content -LiteralPath $log -Encoding UTF8 -Value ('ERROR ' + $_.Exception.Message); exit 1 }\n");
+            sb.append("} catch {\n");
+            sb.append("  for ($idx = $script:applied.Count - 1; $idx -ge 0; $idx--) {\n");
+            sb.append("    $item = $script:applied[$idx]\n");
+            sb.append("    try {\n");
+            sb.append("      if ($item.Existed -and $item.Bak -and (Test-Path -LiteralPath $item.Bak)) {\n");
+            sb.append("        [System.IO.File]::Replace($item.Bak, $item.Dst, $null, $true)\n");
+            sb.append("      } elseif (-not $item.Existed -and (Test-Path -LiteralPath $item.Dst)) {\n");
+            sb.append("        Remove-Item -LiteralPath $item.Dst -Force -ErrorAction SilentlyContinue\n");
+            sb.append("      }\n");
+            sb.append("    } catch {}\n");
+            sb.append("  }\n");
+            sb.append("  Add-Content -LiteralPath $log -Encoding UTF8 -Value ('ERROR ' + $_.Exception.Message)\n");
+            sb.append("  exit 1\n");
+            sb.append("}\n");
             Files.writeString(ps1, "\uFEFF" + sb.toString(), java.nio.charset.StandardCharsets.UTF_8);
             new ProcessBuilder("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command",
                     "Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','\"" + ps1.toAbsolutePath().toString().replace("'", "''") + "\"')")

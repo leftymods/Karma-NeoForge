@@ -13,6 +13,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -68,6 +69,7 @@ class LibraryCollector {
     private final List<Future<Library>> libraries = new ArrayList<>();
 
     private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(15))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
 
@@ -77,17 +79,22 @@ class LibraryCollector {
 
         // Only remote repositories make sense (no maven local)
         repositoryUrls.removeIf(it -> {
-            var lowercaseScheme = it.getScheme().toLowerCase(Locale.ROOT);
+            String scheme = it.getScheme();
+            if (scheme == null) return true;
+            var lowercaseScheme = scheme.toLowerCase(Locale.ROOT);
             return !lowercaseScheme.equals("https") && !lowercaseScheme.equals("http");
         });
         // Allow only URLs from whitelisted hosts
         repositoryUrls.removeIf(uri -> {
-            var lowercaseHost = uri.getHost().toLowerCase(Locale.ROOT);
+            String host = uri.getHost();
+            if (host == null) return true;
+            var lowercaseHost = host.toLowerCase(Locale.ROOT);
             return HOST_WHITELIST.stream().noneMatch(it -> lowercaseHost.equals(it) || lowercaseHost.endsWith("." + it));
         });
         // Always try Mojang Maven first, then our installer Maven
-        repositoryUrls.removeIf(it -> it.getHost().equals(MOJANG_MAVEN.getHost()));
-        repositoryUrls.removeIf(it -> it.getHost().equals(NEOFORGED_MAVEN.getHost()) && it.getPath().startsWith(NEOFORGED_MAVEN.getPath()));
+        repositoryUrls.removeIf(it -> MOJANG_MAVEN.getHost().equals(it.getHost()));
+        repositoryUrls.removeIf(it -> NEOFORGED_MAVEN.getHost().equals(it.getHost())
+                && it.getPath() != null && it.getPath().startsWith(NEOFORGED_MAVEN.getPath()));
         repositoryUrls.add(0, NEOFORGED_MAVEN);
         repositoryUrls.add(0, MOJANG_MAVEN);
 
@@ -129,6 +136,7 @@ class LibraryCollector {
         for (var repositoryUrl : repositoryUrls) {
             var artifactUri = joinUris(repositoryUrl, path);
             var request = HttpRequest.newBuilder(artifactUri)
+                    .timeout(Duration.ofSeconds(30))
                     .method("HEAD", HttpRequest.BodyPublishers.noBody())
                     .build();
 
@@ -170,15 +178,37 @@ class LibraryCollector {
         libraries.add(libraryFuture);
     }
 
-    /** The repository drops a few TLS handshakes when many libraries are probed at once. */
+    /** The repository drops a few TLS handshakes or returns transient 429/5xx when many libraries are probed at once. */
     private CompletableFuture<HttpResponse<Void>> sendWithRetry(HttpRequest request, URI uri, int attempts) {
         return httpClient.sendAsync(request, HttpResponse.BodyHandlers.discarding())
+                .thenCompose(response -> {
+                    int code = response.statusCode();
+                    if (attempts > 1 && (code == 429 || code == 502 || code == 503 || code == 504)) {
+                        long waitMs = parseRetryAfterMs(response, attempts);
+                        LOGGER.info("  Retrying {} after HTTP {} in {} ms", uri, code, waitMs);
+                        return CompletableFuture.supplyAsync(() -> null, CompletableFuture.delayedExecutor(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS))
+                                .thenCompose(ignored -> sendWithRetry(request, uri, attempts - 1));
+                    }
+                    return CompletableFuture.completedFuture(response);
+                })
                 .exceptionallyCompose(error -> {
                     if (attempts <= 1) return CompletableFuture.failedFuture(error);
                     LOGGER.info("  Retrying {} after {}", uri, error.getMessage());
                     return CompletableFuture.supplyAsync(() -> null, CompletableFuture.delayedExecutor(300, java.util.concurrent.TimeUnit.MILLISECONDS))
                             .thenCompose(ignored -> sendWithRetry(request, uri, attempts - 1));
                 });
+    }
+
+    private static long parseRetryAfterMs(HttpResponse<?> response, int attempts) {
+        String ra = response.headers().firstValue("retry-after").orElse("");
+        if (!ra.isBlank()) {
+            try {
+                long secs = Long.parseLong(ra.trim());
+                return Math.max(500L, Math.min(10_000L, secs * 1000L));
+            } catch (NumberFormatException ignored) {}
+        }
+        int retryNum = Math.max(1, 4 - attempts);
+        return 600L * retryNum * retryNum;
     }
 
     private String bundledReleaseUrl(String assetName) {

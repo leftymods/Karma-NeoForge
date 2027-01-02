@@ -1,0 +1,32 @@
+--- a/net/minecraft/client/multiplayer/ClientHandshakePacketListenerImpl.java
++++ b/net/minecraft/client/multiplayer/ClientHandshakePacketListenerImpl.java
+@@ -115,10 +_,20 @@
+         Cipher cipher1;
+         String s;
+         ServerboundKeyPacket serverboundkeypacket;
++        boolean quicAuthBound = false;
+         try {
+             SecretKey secretkey = Crypt.generateSecretKey();
+             PublicKey publickey = p_104549_.getPublicKey();
+-            s = new BigInteger(Crypt.digestData(p_104549_.getServerId(), publickey, secretkey)).toString(16);
++            String serverId = p_104549_.getServerId();
++            if (p_104549_.shouldAuthenticate()
++                && net.neoforged.neoforge.network.quic.KarmaQuicTransport.isAlpnV2(this.connection.channel())) {
++                String spki = net.neoforged.neoforge.network.quic.KarmaQuicTransport.peerCertSpkiSha256(this.connection.channel());
++                if (spki != null) {
++                    serverId = serverId + "|quic-spki:" + spki;
++                    quicAuthBound = true;
++                }
++            }
++            s = new BigInteger(Crypt.digestData(serverId, publickey, secretkey)).toString(16);
+             cipher = Crypt.getCipher(2, secretkey);
+             cipher1 = Crypt.getCipher(1, secretkey);
+             byte[] abyte = p_104549_.getChallenge();
+@@ -126,6 +_,7 @@
+         } catch (Exception exception) {
+             throw new IllegalStateException("Protocol error", exception);
+         }
++        this.connection.setQuicAuthBound(quicAuthBound);
+ 
+         if (p_104549_.shouldAuthenticate()) {
+             Util.ioPool().submit(() -> {

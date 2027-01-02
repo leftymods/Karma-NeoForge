@@ -1,0 +1,21 @@
+--- a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
+@@ -177,7 +_,17 @@
+             SecretKey secretkey = p_10049_.getSecretKey(privatekey);
+             Cipher cipher = Crypt.getCipher(2, secretkey);
+             Cipher cipher1 = Crypt.getCipher(1, secretkey);
+-            s = new BigInteger(Crypt.digestData("", this.server.getKeyPair().getPublic(), secretkey)).toString(16);
++            String serverId = "";
++            boolean quicAuthBound = false;
++            if (net.neoforged.neoforge.network.quic.KarmaQuicTransport.isAlpnV2(this.connection.channel())) {
++                String spki = net.neoforged.neoforge.network.quic.KarmaQuicTransport.peerCertSpkiSha256(this.connection.channel());
++                if (spki != null) {
++                    serverId = "|quic-spki:" + spki;
++                    quicAuthBound = true;
++                }
++            }
++            s = new BigInteger(Crypt.digestData(serverId, this.server.getKeyPair().getPublic(), secretkey)).toString(16);
++            this.connection.setQuicAuthBound(quicAuthBound);
+             this.state = ServerLoginPacketListenerImpl.State.AUTHENTICATING;
+             this.connection.setEncryptionKey(cipher, cipher1);
+         } catch (CryptException cryptexception) {

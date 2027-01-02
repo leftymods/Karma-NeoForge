@@ -1,13 +1,11 @@
 --- a/com/mojang/blaze3d/platform/Window.java
 +++ b/com/mojang/blaze3d/platform/Window.java
-@@ -80,13 +_,18 @@
+@@ -80,13 +_,16 @@
          this.windowedWidth = this.width = p_85374_.width > 0 ? p_85374_.width : 1;
          this.windowedHeight = this.height = p_85374_.height > 0 ? p_85374_.height : 1;
          GLFW.glfwDefaultWindowHints();
 +        net.neoforged.neoforge.internal.KarmaLogRateLimitFilter.installOnce();
-+        net.neoforged.neoforge.internal.KarmaBetaConfig.loadClientIfNeeded(java.nio.file.Path.of(".").toAbsolutePath().normalize());
 +        GLFW.glfwWindowHint(GLFW.GLFW_TRANSPARENT_FRAMEBUFFER, GLFW.GLFW_FALSE);
-+        GLFW.glfwWindowHint(GLFW.GLFW_ALPHA_BITS, 0);
          GLFW.glfwWindowHint(139265, 196609);
          GLFW.glfwWindowHint(139275, 221185);
          GLFW.glfwWindowHint(139266, 3);
@@ -20,7 +18,7 @@
          if (monitor != null) {
              VideoMode videomode = monitor.getPreferredVidMode(this.fullscreen ? this.preferredFullscreenVideoMode : Optional.empty());
              this.windowedX = this.x = monitor.getX() + videomode.getWidth() / 2 - this.width / 2;
-@@ -98,6 +_,7 @@
+@@ -98,9 +_,13 @@
              this.windowedX = this.x = aint1[0];
              this.windowedY = this.y = aint[0];
          }
@@ -28,18 +26,33 @@
  
          GLFW.glfwMakeContextCurrent(this.window);
          GL.createCapabilities();
++        net.neoforged.neoforge.client.render.KarmaTerrainBackend.setEnabledSupplier(
++                net.neoforged.neoforge.internal.KarmaBetaConfig::isNvidiumEnabled);
++        net.neoforged.neoforge.client.render.KarmaTerrainBackend.init();
+         int i = RenderSystem.maxSupportedTextureSize();
+         GLFW.glfwSetWindowSizeLimits(this.window, -1, -1, i, i);
+         this.setMode();
 @@ -202,8 +_,10 @@
      }
  
      public void defaultErrorCallback(int p_85383_, long p_85384_) {
 -        RenderSystem.assertOnRenderThread();
-         String s = MemoryUtil.memUTF8(p_85384_);
+-        String s = MemoryUtil.memUTF8(p_85384_);
++        String s = p_85384_ == 0L ? "" : MemoryUtil.memUTF8(p_85384_);
 +        if (!RenderSystem.isOnRenderThread()) {
-+            throw new IllegalStateException("Encountered GL error off-thread @ " + errorSection + ": " + p_85383_ + ": " + s);
++            throw new IllegalStateException("Encountered GLFW error off-thread @ " + errorSection + ": " + p_85383_ + ": " + s);
 +        }
          LOGGER.error("########## GL ERROR ##########");
          LOGGER.error("@ {}", this.errorSection);
          LOGGER.error("{}: {}", p_85383_, s);
+@@ -225,6 +_,7 @@
+     @Override
+     public void close() {
+         RenderSystem.assertOnRenderThread();
++        net.neoforged.neoforge.client.render.KarmaTerrainBackend.dispose();
+         Callbacks.glfwFreeCallbacks(this.window);
+         this.defaultErrorCallback.close();
+         GLFW.glfwDestroyWindow(this.window);
 @@ -240,10 +_,11 @@
          if (p_85416_ == this.window) {
              int i = this.getWidth();
@@ -53,11 +66,19 @@
                      this.eventHandler.resizeDisplay();
                  }
              }
-@@ -256,15 +_,25 @@
+@@ -254,17 +_,31 @@
+         int[] aint = new int[1];
+         int[] aint1 = new int[1];
          GLFW.glfwGetFramebufferSize(this.window, aint, aint1);
-         this.framebufferWidth = aint[0] > 0 ? aint[0] : 1;
-         this.framebufferHeight = aint1[0] > 0 ? aint1[0] : 1;
-+        if (this.framebufferHeight == 0 || this.framebufferWidth==0) net.neoforged.fml.loading.ImmediateWindowHandler.updateFBSize(w->this.framebufferWidth=w, h->this.framebufferHeight=h);
+-        this.framebufferWidth = aint[0] > 0 ? aint[0] : 1;
+-        this.framebufferHeight = aint1[0] > 0 ? aint1[0] : 1;
++        this.framebufferWidth = aint[0];
++        this.framebufferHeight = aint1[0];
++        if (aint[0] == 0 || aint1[0] == 0) {
++            net.neoforged.fml.loading.ImmediateWindowHandler.updateFBSize(w -> this.framebufferWidth = w, h -> this.framebufferHeight = h);
++        }
++        this.framebufferWidth = this.framebufferWidth > 0 ? this.framebufferWidth : 1;
++        this.framebufferHeight = this.framebufferHeight > 0 ? this.framebufferHeight : 1;
      }
  
      private void onResize(long p_85428_, int p_85429_, int p_85430_) {
@@ -79,6 +100,14 @@
 +                GlStateManager.invalidateViewportAndScissor();
 +            }
              this.eventHandler.setWindowActive(p_85394_);
+         }
+     }
+@@ -307,6 +_,7 @@
+         if (this.fullscreen && this.dirty) {
+             this.dirty = false;
+             this.setMode();
++            GlStateManager.invalidateViewportAndScissor();
+             this.eventHandler.resizeDisplay();
          }
      }
 @@ -365,6 +_,7 @@

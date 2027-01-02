@@ -154,13 +154,15 @@ public class STBHelper {
 
     public static ByteBuffer readFromClasspath(String name, int size) {
         String resource = resolveResource(name);
+        int initialSize = size > 0 ? size : 4096;
         ByteBuffer buffer;
         try (ReadableByteChannel ch = Channels.newChannel(
                 Objects.requireNonNull(STBHelper.class.getClassLoader().getResourceAsStream(resource), "Missing resource: " + resource))) {
-            buffer = BufferUtils.createByteBuffer(size);
+            buffer = BufferUtils.createByteBuffer(initialSize);
             while (ch.read(buffer) != -1) {
                 if (buffer.remaining() == 0) {
-                    ByteBuffer bigger = BufferUtils.createByteBuffer(buffer.capacity() * 3 / 2);
+                    int nextCapacity = Math.max(buffer.capacity() + 1024, buffer.capacity() * 3 / 2);
+                    ByteBuffer bigger = BufferUtils.createByteBuffer(nextCapacity);
                     buffer.flip();
                     bigger.put(buffer);
                     buffer = bigger;
@@ -178,21 +180,29 @@ public class STBHelper {
         int[] height = new int[1];
         int[] comp = new int[1];
         ByteBuffer pixels = loadImageFromClasspath(name, size, width, height, comp);
-        if ("fox_running.png".equals(name)) {
-            int coatIdx = pickCoatIndex();
-            applyCoatToRgba(pixels, width[0], height[0], COAT_PALETTES[coatIdx]);
+        if (pixels == null) {
+            System.err.println("[STBHelper] Failed to decode image '" + name + "': " + STBImage.stbi_failure_reason());
+            return new int[] { 0, 0 };
         }
-        int tex = GL32C.glGenTextures();
-        GL32C.glActiveTexture(textureUnit);
-        GL32C.glBindTexture(GL32C.GL_TEXTURE_2D, tex);
-        int filter = Boolean.parseBoolean(System.getProperty("karma.fox.pixelated", "false"))
-            ? GL32C.GL_NEAREST : GL32C.GL_LINEAR;
-        GL32C.glTexParameteri(GL32C.GL_TEXTURE_2D, GL32C.GL_TEXTURE_MAG_FILTER, filter);
-        GL32C.glTexParameteri(GL32C.GL_TEXTURE_2D, GL32C.GL_TEXTURE_MIN_FILTER, filter);
-        GL32C.glTexImage2D(GL32C.GL_TEXTURE_2D, 0, GL32C.GL_RGBA, width[0], height[0], 0, GL32C.GL_RGBA, GL32C.GL_UNSIGNED_BYTE, pixels);
-        GL32C.glActiveTexture(GL32C.GL_TEXTURE0);
-        MemoryUtil.memFree(pixels);
-        return new int[] { width[0], height[0] };
+        int prevActive = GL32C.glGetInteger(GL32C.GL_ACTIVE_TEXTURE);
+        try {
+            if ("fox_running.png".equals(name)) {
+                int coatIdx = pickCoatIndex();
+                applyCoatToRgba(pixels, width[0], height[0], COAT_PALETTES[coatIdx]);
+            }
+            int tex = GL32C.glGenTextures();
+            GL32C.glActiveTexture(textureUnit);
+            GL32C.glBindTexture(GL32C.GL_TEXTURE_2D, tex);
+            int filter = Boolean.parseBoolean(System.getProperty("karma.fox.pixelated", "false"))
+                ? GL32C.GL_NEAREST : GL32C.GL_LINEAR;
+            GL32C.glTexParameteri(GL32C.GL_TEXTURE_2D, GL32C.GL_TEXTURE_MAG_FILTER, filter);
+            GL32C.glTexParameteri(GL32C.GL_TEXTURE_2D, GL32C.GL_TEXTURE_MIN_FILTER, filter);
+            GL32C.glTexImage2D(GL32C.GL_TEXTURE_2D, 0, GL32C.GL_RGBA, width[0], height[0], 0, GL32C.GL_RGBA, GL32C.GL_UNSIGNED_BYTE, pixels);
+            return new int[] { width[0], height[0] };
+        } finally {
+            GL32C.glActiveTexture(prevActive);
+            STBImage.stbi_image_free(pixels);
+        }
     }
 
     public static ByteBuffer loadImageFromClasspath(String name, int size, int[] width, int[] height, int[] comp) {

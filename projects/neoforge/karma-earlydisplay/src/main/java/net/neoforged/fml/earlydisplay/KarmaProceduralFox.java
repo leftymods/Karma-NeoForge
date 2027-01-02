@@ -316,80 +316,86 @@ public final class KarmaProceduralFox {
     }
 
     private void initGL() {
+        int prevActive = GL32C.glGetInteger(GL32C.GL_ACTIVE_TEXTURE);
+        int prevTexActive = GL32C.glGetInteger(GL32C.GL_TEXTURE_BINDING_2D);
+        GL32C.glActiveTexture(GL32C.GL_TEXTURE0);
+        int prevTex0 = GL32C.glGetInteger(GL32C.GL_TEXTURE_BINDING_2D);
+        GL32C.glActiveTexture(prevActive);
+        int prevProg = GL32C.glGetInteger(GL32C.GL_CURRENT_PROGRAM);
+        int prevDrawFbo = GL32C.glGetInteger(GL32C.GL_DRAW_FRAMEBUFFER_BINDING);
+        int prevReadFbo = GL32C.glGetInteger(GL32C.GL_READ_FRAMEBUFFER_BINDING);
+        int prevRbo = GL32C.glGetInteger(GL32C.GL_RENDERBUFFER_BINDING);
+        int prevVao = GL32C.glGetInteger(GL32C.GL_VERTEX_ARRAY_BINDING);
+        int prevVbo = GL32C.glGetInteger(GL32C.GL_ARRAY_BUFFER_BINDING);
         try {
-            int vs = compileShader(GL32C.GL_VERTEX_SHADER, VERT_SRC);
-            int fs = compileShader(GL32C.GL_FRAGMENT_SHADER, FRAG_SRC);
-            program = GL32C.glCreateProgram();
-            GL32C.glAttachShader(program, vs);
-            GL32C.glAttachShader(program, fs);
-            GL32C.glBindAttribLocation(program, 0, "aPos");
-            GL32C.glBindAttribLocation(program, 1, "aNrm");
-            GL32C.glBindAttribLocation(program, 2, "aUv");
-            GL32C.glLinkProgram(program);
-            if (GL32C.glGetProgrami(program, GL32C.GL_LINK_STATUS) == GL32C.GL_FALSE) {
-                throw new IllegalStateException("Shader link failed: " + GL32C.glGetProgramInfoLog(program));
-            }
-            GL32C.glDeleteShader(vs);
-            GL32C.glDeleteShader(fs);
-            uMvp = GL32C.glGetUniformLocation(program, "uMvp");
-            uNrmMat = GL32C.glGetUniformLocation(program, "uNrmMat");
-            uTex = GL32C.glGetUniformLocation(program, "uTex");
-
-            // Load awake + sleep textures for selected coat
-            int[] texPair = loadCoatTextures(this.coatId);
-            texAwake = texPair[0];
-            texSleep = texPair[1];
-
-            // Hierarchy
-            bodyPivot.parent = root;
-            bodyRoll.parent = bodyPivot;
-            headPivot.parent = bodyPivot;
-            earR.parent = headPivot;
-            earL.parent = headPivot;
-            tailPivot.parent = bodyPivot;
-            leg0.parent = bodyPivot;
-            leg1.parent = bodyPivot;
-            leg2.parent = bodyPivot;
-            leg3.parent = bodyPivot;
-
-            // Exact 10 Minecraft Fox cubes matching Fox Sprite Studio
-            addMesh(bodyRoll, new float[]{-3,0,-3}, new float[]{3,11,3}, new float[]{0,8,0}, new int[][]{
-                {30,21,36,32},{42,21,48,32},{24,21,30,32},{36,21,42,32},{36,21,30,15},{42,15,36,21}
-            }, true);
-            addMesh(headPivot, new float[]{-4,4,-9}, new float[]{4,10,-3}, new float[]{0,8,-3}, new int[][]{
-                {7,11,15,17},{21,11,29,17},{1,11,7,17},{15,11,21,17},{15,11,7,5},{23,5,15,11}
-            }, false);
-            addMesh(headPivot, new float[]{-2,4,-12}, new float[]{2,6,-9}, new float[]{0,8,-3}, new int[][]{
-                {9,21,13,23},{16,21,20,23},{6,21,9,23},{13,21,16,23},{13,21,9,18},{17,18,13,21}
-            }, false);
-            addMesh(earR, new float[]{2,10,-8}, new float[]{4,12,-7}, new float[]{3,10,-7.5f}, new int[][]{
-                {9,2,11,4},{12,2,14,4},{8,2,9,4},{11,2,12,4},{11,2,9,1},{13,1,11,2}
-            }, false);
-            addMesh(earL, new float[]{-4,10,-8}, new float[]{-2,12,-7}, new float[]{-3,10,-7.5f}, new int[][]{
-                {16,2,18,4},{19,2,21,4},{15,2,16,4},{18,2,19,4},{18,2,16,1},{20,1,18,2}
-            }, false);
-            addMesh(tailPivot, new float[]{-2,-2,4.75f}, new float[]{2,7,9.75f}, new float[]{0,8,7}, new int[][]{
-                {35,5,39,14},{44,5,48,14},{30,5,35,14},{39,5,44,14},{39,5,35,0},{43,0,39,5}
-            }, true);
-            int[][] uvL0 = {{15,26,17,32},{19,26,21,32},{13,26,15,32},{17,26,19,32},{17,26,15,24},{19,24,17,26}};
-            int[][] uvL1 = {{6,26,8,32},{10,26,12,32},{4,26,6,32},{8,26,10,32},{8,26,6,24},{10,24,8,26}};
-            addMesh(leg0, new float[]{1.005f,0,5},  new float[]{3.005f,6,7},  new float[]{2,6,6}, uvL0, false);
-            addMesh(leg1, new float[]{-3.005f,0,5}, new float[]{-1.005f,6,7}, new float[]{-2,6,6}, uvL1, false);
-            addMesh(leg2, new float[]{1.005f,0,-2}, new float[]{3.005f,6,0},  new float[]{2,6,-1}, uvL0, false);
-            addMesh(leg3, new float[]{-3.005f,0,-2},new float[]{-1.005f,6,0}, new float[]{-2,6,-1}, uvL1, false);
-
-            // Fixed 3/4 FRONT orthographic view with generous vertical headroom so break_dance tail tip never clips
-            lookAt(viewMat, 0.98f, 0.85f, -2.05f, 0f, 0.52f, 0f, 0f, 1f, 0f);
-            ortho(projMat, -1.35f, 1.35f, -1.35f, 1.35f, -10f, 10f);
-            mulMat4(vpMat, projMat, viewMat);
-
-            // Private FBO with real GL_DEPTH_COMPONENT24 renderbuffer so cubes occlude properly
-            int prevFbo = GL32C.glGetInteger(GL32C.GL_FRAMEBUFFER_BINDING);
-            int prevTex = GL32C.glGetInteger(GL32C.GL_TEXTURE_BINDING_2D);
-            int prevRbo = GL32C.glGetInteger(GL32C.GL_RENDERBUFFER_BINDING);
-            int prevVao = GL32C.glGetInteger(GL32C.GL_VERTEX_ARRAY_BINDING);
-            int prevVbo = GL32C.glGetInteger(GL32C.GL_ARRAY_BUFFER_BINDING);
             try {
+                int vs = compileShader(GL32C.GL_VERTEX_SHADER, VERT_SRC);
+                int fs = compileShader(GL32C.GL_FRAGMENT_SHADER, FRAG_SRC);
+                program = GL32C.glCreateProgram();
+                GL32C.glAttachShader(program, vs);
+                GL32C.glAttachShader(program, fs);
+                GL32C.glBindAttribLocation(program, 0, "aPos");
+                GL32C.glBindAttribLocation(program, 1, "aNrm");
+                GL32C.glBindAttribLocation(program, 2, "aUv");
+                GL32C.glLinkProgram(program);
+                if (GL32C.glGetProgrami(program, GL32C.GL_LINK_STATUS) == GL32C.GL_FALSE) {
+                    throw new IllegalStateException("Shader link failed: " + GL32C.glGetProgramInfoLog(program));
+                }
+                GL32C.glDeleteShader(vs);
+                GL32C.glDeleteShader(fs);
+                uMvp = GL32C.glGetUniformLocation(program, "uMvp");
+                uNrmMat = GL32C.glGetUniformLocation(program, "uNrmMat");
+                uTex = GL32C.glGetUniformLocation(program, "uTex");
+
+                // Load awake + sleep textures for selected coat
+                int[] texPair = loadCoatTextures(this.coatId);
+                texAwake = texPair[0];
+                texSleep = texPair[1];
+
+                // Hierarchy
+                bodyPivot.parent = root;
+                bodyRoll.parent = bodyPivot;
+                headPivot.parent = bodyPivot;
+                earR.parent = headPivot;
+                earL.parent = headPivot;
+                tailPivot.parent = bodyPivot;
+                leg0.parent = bodyPivot;
+                leg1.parent = bodyPivot;
+                leg2.parent = bodyPivot;
+                leg3.parent = bodyPivot;
+
+                // Exact 10 Minecraft Fox cubes matching Fox Sprite Studio
+                addMesh(bodyRoll, new float[]{-3,0,-3}, new float[]{3,11,3}, new float[]{0,8,0}, new int[][]{
+                    {30,21,36,32},{42,21,48,32},{24,21,30,32},{36,21,42,32},{36,21,30,15},{42,15,36,21}
+                }, true);
+                addMesh(headPivot, new float[]{-4,4,-9}, new float[]{4,10,-3}, new float[]{0,8,-3}, new int[][]{
+                    {7,11,15,17},{21,11,29,17},{1,11,7,17},{15,11,21,17},{15,11,7,5},{23,5,15,11}
+                }, false);
+                addMesh(headPivot, new float[]{-2,4,-12}, new float[]{2,6,-9}, new float[]{0,8,-3}, new int[][]{
+                    {9,21,13,23},{16,21,20,23},{6,21,9,23},{13,21,16,23},{13,21,9,18},{17,18,13,21}
+                }, false);
+                addMesh(earR, new float[]{2,10,-8}, new float[]{4,12,-7}, new float[]{3,10,-7.5f}, new int[][]{
+                    {9,2,11,4},{12,2,14,4},{8,2,9,4},{11,2,12,4},{11,2,9,1},{13,1,11,2}
+                }, false);
+                addMesh(earL, new float[]{-4,10,-8}, new float[]{-2,12,-7}, new float[]{-3,10,-7.5f}, new int[][]{
+                    {16,2,18,4},{19,2,21,4},{15,2,16,4},{18,2,19,4},{18,2,16,1},{20,1,18,2}
+                }, false);
+                addMesh(tailPivot, new float[]{-2,-2,4.75f}, new float[]{2,7,9.75f}, new float[]{0,8,7}, new int[][]{
+                    {35,5,39,14},{44,5,48,14},{30,5,35,14},{39,5,44,14},{39,5,35,0},{43,0,39,5}
+                }, true);
+                int[][] uvL0 = {{15,26,17,32},{19,26,21,32},{13,26,15,32},{17,26,19,32},{17,26,15,24},{19,24,17,26}};
+                int[][] uvL1 = {{6,26,8,32},{10,26,12,32},{4,26,6,32},{8,26,10,32},{8,26,6,24},{10,24,8,26}};
+                addMesh(leg0, new float[]{1.005f,0,5},  new float[]{3.005f,6,7},  new float[]{2,6,6}, uvL0, false);
+                addMesh(leg1, new float[]{-3.005f,0,5}, new float[]{-1.005f,6,7}, new float[]{-2,6,6}, uvL1, false);
+                addMesh(leg2, new float[]{1.005f,0,-2}, new float[]{3.005f,6,0},  new float[]{2,6,-1}, uvL0, false);
+                addMesh(leg3, new float[]{-3.005f,0,-2},new float[]{-1.005f,6,0}, new float[]{-2,6,-1}, uvL1, false);
+
+                // Fixed 3/4 FRONT orthographic view with generous vertical headroom so break_dance tail tip never clips
+                lookAt(viewMat, 0.98f, 0.85f, -2.05f, 0f, 0.52f, 0f, 0f, 1f, 0f);
+                ortho(projMat, -1.35f, 1.35f, -1.35f, 1.35f, -10f, 10f);
+                mulMat4(vpMat, projMat, viewMat);
+
+                // Private FBO with real GL_DEPTH_COMPONENT24 renderbuffer so cubes occlude properly
                 fbo = GL32C.glGenFramebuffers();
                 GL32C.glBindFramebuffer(GL32C.GL_FRAMEBUFFER, fbo);
                 fboTex = GL32C.glGenTextures();
@@ -405,59 +411,63 @@ public final class KarmaProceduralFox {
                 if (GL32C.glCheckFramebufferStatus(GL32C.GL_FRAMEBUFFER) != GL32C.GL_FRAMEBUFFER_COMPLETE) {
                     throw new IllegalStateException("Fox FBO incomplete");
                 }
-            } finally {
-                GL32C.glBindFramebuffer(GL32C.GL_FRAMEBUFFER, prevFbo);
-                GL32C.glBindRenderbuffer(GL32C.GL_RENDERBUFFER, prevRbo);
-                GL32C.glBindTexture(GL32C.GL_TEXTURE_2D, prevTex);
-            }
 
-            // Blit quad shader
-            int qvs = compileShader(GL32C.GL_VERTEX_SHADER, QUAD_VERT_SRC);
-            int qfs = compileShader(GL32C.GL_FRAGMENT_SHADER, QUAD_FRAG_SRC);
-            quadProg = GL32C.glCreateProgram();
-            try {
-                GL32C.glAttachShader(quadProg, qvs);
-                GL32C.glAttachShader(quadProg, qfs);
-                GL32C.glBindAttribLocation(quadProg, 0, "aPos");
-                GL32C.glBindAttribLocation(quadProg, 1, "aUv");
-                GL32C.glLinkProgram(quadProg);
-                if (GL32C.glGetProgrami(quadProg, GL32C.GL_LINK_STATUS) == GL32C.GL_FALSE) {
-                    throw new IllegalStateException("Quad shader link failed: " + GL32C.glGetProgramInfoLog(quadProg));
+                // Blit quad shader
+                int qvs = compileShader(GL32C.GL_VERTEX_SHADER, QUAD_VERT_SRC);
+                int qfs = compileShader(GL32C.GL_FRAGMENT_SHADER, QUAD_FRAG_SRC);
+                quadProg = GL32C.glCreateProgram();
+                try {
+                    GL32C.glAttachShader(quadProg, qvs);
+                    GL32C.glAttachShader(quadProg, qfs);
+                    GL32C.glBindAttribLocation(quadProg, 0, "aPos");
+                    GL32C.glBindAttribLocation(quadProg, 1, "aUv");
+                    GL32C.glLinkProgram(quadProg);
+                    if (GL32C.glGetProgrami(quadProg, GL32C.GL_LINK_STATUS) == GL32C.GL_FALSE) {
+                        throw new IllegalStateException("Quad shader link failed: " + GL32C.glGetProgramInfoLog(quadProg));
+                    }
+                } finally {
+                    GL32C.glDeleteShader(qvs);
+                    GL32C.glDeleteShader(qfs);
                 }
-            } finally {
-                GL32C.glDeleteShader(qvs);
-                GL32C.glDeleteShader(qfs);
-            }
-            uRect = GL32C.glGetUniformLocation(quadProg, "uRect");
-            uQuadTex = GL32C.glGetUniformLocation(quadProg, "uTex");
-            uQuadAlpha = GL32C.glGetUniformLocation(quadProg, "uAlpha");
-            zTex = createPixelZTexture();
+                uRect = GL32C.glGetUniformLocation(quadProg, "uRect");
+                uQuadTex = GL32C.glGetUniformLocation(quadProg, "uTex");
+                uQuadAlpha = GL32C.glGetUniformLocation(quadProg, "uAlpha");
+                zTex = createPixelZTexture();
 
-            // Horizontally mirrored blit quad so the fox faces LEFT (toward screen center)
-            float[] qv = {
-                0f, 0f, 1f, 1f,
-                1f, 0f, 0f, 1f,
-                1f, 1f, 0f, 0f,
-                0f, 0f, 1f, 1f,
-                1f, 1f, 0f, 0f,
-                0f, 1f, 1f, 0f
-            };
-            quadVao = GL32C.glGenVertexArrays();
-            quadVbo = GL32C.glGenBuffers();
-            GL32C.glBindVertexArray(quadVao);
-            GL32C.glBindBuffer(GL32C.GL_ARRAY_BUFFER, quadVbo);
-            GL32C.glBufferData(GL32C.GL_ARRAY_BUFFER, BufferUtils.createFloatBuffer(qv.length).put(qv).flip(), GL32C.GL_STATIC_DRAW);
-            GL32C.glEnableVertexAttribArray(0);
-            GL32C.glVertexAttribPointer(0, 2, GL32C.GL_FLOAT, false, 16, 0L);
-            GL32C.glEnableVertexAttribArray(1);
-            GL32C.glVertexAttribPointer(1, 2, GL32C.GL_FLOAT, false, 16, 8L);
+                // Horizontally mirrored blit quad so the fox faces LEFT (toward screen center)
+                float[] qv = {
+                    0f, 0f, 1f, 1f,
+                    1f, 0f, 0f, 1f,
+                    1f, 1f, 0f, 0f,
+                    0f, 0f, 1f, 1f,
+                    1f, 1f, 0f, 0f,
+                    0f, 1f, 1f, 0f
+                };
+                quadVao = GL32C.glGenVertexArrays();
+                quadVbo = GL32C.glGenBuffers();
+                GL32C.glBindVertexArray(quadVao);
+                GL32C.glBindBuffer(GL32C.GL_ARRAY_BUFFER, quadVbo);
+                GL32C.glBufferData(GL32C.GL_ARRAY_BUFFER, BufferUtils.createFloatBuffer(qv.length).put(qv).flip(), GL32C.GL_STATIC_DRAW);
+                GL32C.glEnableVertexAttribArray(0);
+                GL32C.glVertexAttribPointer(0, 2, GL32C.GL_FLOAT, false, 16, 0L);
+                GL32C.glEnableVertexAttribArray(1);
+                GL32C.glVertexAttribPointer(1, 2, GL32C.GL_FLOAT, false, 16, 8L);
+            } catch (Throwable t) {
+                initFailed = true;
+                close();
+                System.err.println("[KarmaProceduralFox] Init failed: " + t);
+            }
+        } finally {
+            GL32C.glBindFramebuffer(GL32C.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
+            GL32C.glBindFramebuffer(GL32C.GL_READ_FRAMEBUFFER, prevReadFbo);
+            GL32C.glBindRenderbuffer(GL32C.GL_RENDERBUFFER, prevRbo);
+            GL32C.glActiveTexture(GL32C.GL_TEXTURE0);
+            GL32C.glBindTexture(GL32C.GL_TEXTURE_2D, prevTex0);
+            GL32C.glActiveTexture(prevActive);
+            GL32C.glBindTexture(GL32C.GL_TEXTURE_2D, prevTexActive);
             GL32C.glBindBuffer(GL32C.GL_ARRAY_BUFFER, prevVbo);
             GL32C.glBindVertexArray(prevVao);
-            GL32C.glBindTexture(GL32C.GL_TEXTURE_2D, prevTex);
-        } catch (Throwable t) {
-            initFailed = true;
-            close();
-            System.err.println("[KarmaProceduralFox] Init failed: " + t);
+            GL32C.glUseProgram(prevProg);
         }
     }
 
@@ -517,6 +527,8 @@ public final class KarmaProceduralFox {
         int prevTexActive = GL32C.glGetInteger(GL32C.GL_TEXTURE_BINDING_2D);
         GL32C.glActiveTexture(GL32C.GL_TEXTURE0);
         int prevTex0 = GL32C.glGetInteger(GL32C.GL_TEXTURE_BINDING_2D);
+        boolean hasSamplers = org.lwjgl.opengl.GL.getCapabilities().OpenGL33;
+        int prevSampler0 = hasSamplers ? org.lwjgl.opengl.GL33C.glGetInteger(org.lwjgl.opengl.GL33C.GL_SAMPLER_BINDING) : 0;
         boolean prevDepth = GL32C.glIsEnabled(GL32C.GL_DEPTH_TEST);
         boolean prevDepthMask = GL32C.glGetBoolean(GL32C.GL_DEPTH_WRITEMASK);
         int prevDepthFunc = GL32C.glGetInteger(GL32C.GL_DEPTH_FUNC);
@@ -551,6 +563,7 @@ public final class KarmaProceduralFox {
 
             GL32C.glUseProgram(program);
             GL32C.glActiveTexture(GL32C.GL_TEXTURE0);
+            if (hasSamplers) org.lwjgl.opengl.GL33C.glBindSampler(0, 0);
             boolean useSleep = "sleep".equals(animId) || (blinkEnabled && blinkClosed);
             GL32C.glBindTexture(GL32C.GL_TEXTURE_2D, useSleep ? texSleep : texAwake);
             GL32C.glUniform1i(uTex, 0);
@@ -643,6 +656,7 @@ public final class KarmaProceduralFox {
             if (!prevBlend) GL32C.glDisable(GL32C.GL_BLEND);
             else GL32C.glEnable(GL32C.GL_BLEND);
             GL32C.glActiveTexture(GL32C.GL_TEXTURE0);
+            if (hasSamplers) org.lwjgl.opengl.GL33C.glBindSampler(0, prevSampler0);
             GL32C.glBindTexture(GL32C.GL_TEXTURE_2D, prevTex0);
             GL32C.glActiveTexture(prevActive);
             GL32C.glBindTexture(GL32C.GL_TEXTURE_2D, prevTexActive);
@@ -1011,7 +1025,22 @@ public final class KarmaProceduralFox {
         GL32C.glTexParameteri(GL32C.GL_TEXTURE_2D, GL32C.GL_TEXTURE_MIN_FILTER, GL32C.GL_NEAREST);
         GL32C.glTexParameteri(GL32C.GL_TEXTURE_2D, GL32C.GL_TEXTURE_WRAP_S, GL32C.GL_CLAMP_TO_EDGE);
         GL32C.glTexParameteri(GL32C.GL_TEXTURE_2D, GL32C.GL_TEXTURE_WRAP_T, GL32C.GL_CLAMP_TO_EDGE);
-        GL32C.glTexImage2D(GL32C.GL_TEXTURE_2D, 0, GL32C.GL_RGBA, w, h, 0, GL32C.GL_RGBA, GL32C.GL_UNSIGNED_BYTE, pixels);
+        int prevAlign = GL32C.glGetInteger(GL32C.GL_UNPACK_ALIGNMENT);
+        int prevRowLen = GL32C.glGetInteger(GL32C.GL_UNPACK_ROW_LENGTH);
+        int prevSkipRows = GL32C.glGetInteger(GL32C.GL_UNPACK_SKIP_ROWS);
+        int prevSkipPixels = GL32C.glGetInteger(GL32C.GL_UNPACK_SKIP_PIXELS);
+        try {
+            GL32C.glPixelStorei(GL32C.GL_UNPACK_ALIGNMENT, 1);
+            GL32C.glPixelStorei(GL32C.GL_UNPACK_ROW_LENGTH, 0);
+            GL32C.glPixelStorei(GL32C.GL_UNPACK_SKIP_ROWS, 0);
+            GL32C.glPixelStorei(GL32C.GL_UNPACK_SKIP_PIXELS, 0);
+            GL32C.glTexImage2D(GL32C.GL_TEXTURE_2D, 0, GL32C.GL_RGBA, w, h, 0, GL32C.GL_RGBA, GL32C.GL_UNSIGNED_BYTE, pixels);
+        } finally {
+            GL32C.glPixelStorei(GL32C.GL_UNPACK_ALIGNMENT, prevAlign);
+            GL32C.glPixelStorei(GL32C.GL_UNPACK_ROW_LENGTH, prevRowLen);
+            GL32C.glPixelStorei(GL32C.GL_UNPACK_SKIP_ROWS, prevSkipRows);
+            GL32C.glPixelStorei(GL32C.GL_UNPACK_SKIP_PIXELS, prevSkipPixels);
+        }
         return tex;
     }
 

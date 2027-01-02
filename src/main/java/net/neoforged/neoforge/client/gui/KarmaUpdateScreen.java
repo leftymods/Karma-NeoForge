@@ -17,18 +17,18 @@ import net.neoforged.neoforge.client.KarmaUpdateChecker;
 public class KarmaUpdateScreen extends Screen {
     private static final int BAR_WIDTH = 260;
     private static final int BAR_HEIGHT = 12;
-    private final KarmaUpdateChecker.Result update;
     private final TitleScreen parent;
     private Button primary;
     private Button secondary;
     private KarmaUpdateChecker.Result shown;
     private KarmaUpdateChecker.Progress shownProgress;
     private boolean copiedError = false;
+    private double smoothedBps = 0.0;
+    private String lastSpeedPhase = "";
 
     public KarmaUpdateScreen(TitleScreen parent, KarmaUpdateChecker.Result update) {
         super(Component.literal("Обновление Karma"));
         this.parent = parent;
-        this.update = update;
     }
 
     @Override
@@ -39,8 +39,11 @@ public class KarmaUpdateScreen extends Screen {
     private void rebuild() {
         this.clearWidgets();
         var result = KarmaUpdateChecker.result();
-        int y = this.height / 2 + 54;
+        int y = this.height / 2 + 64;
         if (result.status() == KarmaUpdateChecker.Status.CHECKING) {
+            this.secondary = Button.builder(Component.literal("Закрыть"), b -> this.onClose())
+                    .bounds(this.width / 2 - 75, y, 150, 20).build();
+            this.addRenderableWidget(this.secondary);
             return;
         }
         if (result.status() == KarmaUpdateChecker.Status.DOWNLOADING) {
@@ -87,6 +90,21 @@ public class KarmaUpdateScreen extends Screen {
     public void tick() {
         var result = KarmaUpdateChecker.result();
         var progress = KarmaUpdateChecker.progress();
+        if (result.status() == KarmaUpdateChecker.Status.DOWNLOADING) {
+            String phase = progress.phase() == null ? "" : progress.phase();
+            if (!phase.equals(this.lastSpeedPhase)) {
+                this.lastSpeedPhase = phase;
+                this.smoothedBps = progress.bytesPerSec() > 0 ? progress.bytesPerSec() : 0.0;
+            } else if (progress.bytesPerSec() > 0) {
+                double raw = progress.bytesPerSec();
+                this.smoothedBps = this.smoothedBps <= 0.0 ? raw : (this.smoothedBps * 0.8 + raw * 0.2);
+            } else if (!"download".equals(phase) && !"delta".equals(phase)) {
+                this.smoothedBps = 0.0;
+            }
+        } else {
+            this.lastSpeedPhase = "";
+            this.smoothedBps = 0.0;
+        }
         if (!result.equals(this.shown) || !progress.equals(this.shownProgress)) {
             boolean statusChanged = !result.equals(this.shown);
             this.shown = result;
@@ -101,7 +119,7 @@ public class KarmaUpdateScreen extends Screen {
         var result = KarmaUpdateChecker.result();
         var progress = KarmaUpdateChecker.progress();
         int cx = this.width / 2;
-        int y = this.height / 2 - 54;
+        int y = this.height / 2 - 60;
         graphics.drawCenteredString(this.font, this.title, cx, y, 0xFFFFFF);
         y += 18;
         String latest = result.latest() == null ? "" : result.latest();
@@ -119,7 +137,10 @@ public class KarmaUpdateScreen extends Screen {
             }
             y += 2;
             int percent = Math.round(progress.fraction() * 100);
-            String stats = buildStatsLine(percent, progress);
+            long displayBps = progress.bytesPerSec() > 0
+                    ? Math.round(this.smoothedBps > 0.0 ? this.smoothedBps : progress.bytesPerSec())
+                    : 0L;
+            String stats = buildStatsLine(percent, progress, displayBps);
             graphics.drawCenteredString(this.font, Component.literal(stats).withStyle(ChatFormatting.DARK_GRAY), cx, y, 0xCCCCCC);
             if (progress.deltaSavedBytes() > 0) {
                 y += 12;
@@ -144,22 +165,24 @@ public class KarmaUpdateScreen extends Screen {
         } else {
             graphics.drawCenteredString(this.font, Component.literal("Доступна Karma " + latest).withStyle(ChatFormatting.WHITE), cx, y, 0xFFFFFF);
             y += 12;
-            graphics.drawCenteredString(this.font, Component.literal("Используется сжатая дельта KDL2 (Zstd) + докачка Range.").withStyle(ChatFormatting.GRAY), cx, y, 0xA0A0A0);
-            y += 12;
+            if (result.deltaAvailable()) {
+                graphics.drawCenteredString(this.font, Component.literal("Используется сжатая дельта KDL2 (Zstd) + докачка Range.").withStyle(ChatFormatting.GRAY), cx, y, 0xA0A0A0);
+                y += 12;
+            }
             graphics.drawCenteredString(this.font, Component.literal("Изменения вступят в силу после перезапуска.").withStyle(ChatFormatting.GRAY), cx, y, 0xA0A0A0);
         }
     }
 
-    private static String buildStatsLine(int percent, KarmaUpdateChecker.Progress p) {
+    private static String buildStatsLine(int percent, KarmaUpdateChecker.Progress p, long displayBps) {
         StringBuilder sb = new StringBuilder();
         sb.append(percent).append('%');
         if (p.bytesTotal() > 0) {
             sb.append(" • ").append(formatBytes(p.bytesDone())).append(" / ").append(formatBytes(p.bytesTotal()));
         }
-        if (p.bytesPerSec() > 0) {
-            sb.append(" • ").append(formatBytes(p.bytesPerSec())).append("/с");
+        if (displayBps > 0) {
+            sb.append(" • ").append(formatBytes(displayBps)).append("/с");
             if (p.bytesTotal() > p.bytesDone()) {
-                long etaSec = (p.bytesTotal() - p.bytesDone()) / p.bytesPerSec();
+                long etaSec = (p.bytesTotal() - p.bytesDone()) / displayBps;
                 sb.append(" • ~").append(etaSec < 60 ? (etaSec + "с") : ((etaSec / 60) + "м " + (etaSec % 60) + "с"));
             }
         }

@@ -3,6 +3,7 @@ package net.neoforged.neoforge.internal;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -24,11 +25,11 @@ public final class KarmaLogRateLimitFilter extends AbstractFilter {
     private static final int MAX_KEYS = 2_048;
 
     private static final class Bucket {
-        volatile long windowStartMs;
+        final AtomicLong windowStartMs;
         final AtomicInteger count = new AtomicInteger(0);
 
         Bucket(long now) {
-            this.windowStartMs = now;
+            this.windowStartMs = new AtomicLong(now);
         }
     }
 
@@ -67,8 +68,33 @@ public final class KarmaLogRateLimitFilter extends AbstractFilter {
             return Result.NEUTRAL;
         }
 
-        String msg = event.getMessage() != null ? event.getMessage().getFormattedMessage() : "";
-        if (msg.isEmpty()) return Result.NEUTRAL;
+        if (isOutOfMemory(event.getThrown())) {
+            return Result.NEUTRAL;
+        }
+
+        var message = event.getMessage();
+        if (message == null) return Result.NEUTRAL;
+        String format = message.getFormat();
+        if (format != null && (format.contains("OutOfMemory") || format.contains("Crash") || format.contains("FATAL"))) {
+            return Result.NEUTRAL;
+        }
+
+        long now = System.currentTimeMillis();
+        if (buckets.size() > MAX_KEYS) {
+            if (cleaning.compareAndSet(false, true)) {
+                try {
+                    buckets.entrySet().removeIf(e -> now - e.getValue().windowStartMs.get() > WINDOW_MS);
+                } finally {
+                    cleaning.set(false);
+                }
+            }
+            if (buckets.size() > MAX_KEYS) {
+                return Result.NEUTRAL;
+            }
+        }
+
+        String msg = message.getFormattedMessage();
+        if (msg == null || msg.isEmpty()) return Result.NEUTRAL;
         if (msg.contains("OutOfMemory") || msg.contains("Crash") || msg.contains("FATAL")) {
             return Result.NEUTRAL;
         }
@@ -79,27 +105,21 @@ public final class KarmaLogRateLimitFilter extends AbstractFilter {
         String normalized = normalizeForKey(msg.substring(0, cut));
         String key = (logger == null ? "" : logger) + '|' + level + '|' + normalized;
 
-        long now = System.currentTimeMillis();
-        if (buckets.size() > MAX_KEYS) {
-            if (cleaning.compareAndSet(false, true)) {
-                try {
-                    buckets.entrySet().removeIf(e -> now - e.getValue().windowStartMs > WINDOW_MS);
-                } finally {
-                    cleaning.set(false);
-                }
-            }
-            if (buckets.size() > MAX_KEYS) {
-                return Result.NEUTRAL;
-            }
-        }
         Bucket b = buckets.computeIfAbsent(key, k -> new Bucket(now));
-        if (now - b.windowStartMs > WINDOW_MS) {
-            b.windowStartMs = now;
+        long start = b.windowStartMs.get();
+        if (now - start > WINDOW_MS && b.windowStartMs.compareAndSet(start, now)) {
             b.count.set(1);
             return Result.NEUTRAL;
         }
         int seen = b.count.incrementAndGet();
         return seen <= ALLOW_FIRST ? Result.NEUTRAL : Result.DENY;
+    }
+
+    private static boolean isOutOfMemory(Throwable t) {
+        for (int depth = 0; t != null && depth < 8; t = t.getCause(), depth++) {
+            if (t instanceof OutOfMemoryError) return true;
+        }
+        return false;
     }
 
     /** Strips resource IDs (mod:path) and numbers so repetitive per-block/per-item errors collapse cleanly. */

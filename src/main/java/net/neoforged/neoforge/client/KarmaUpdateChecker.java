@@ -77,12 +77,21 @@ public final class KarmaUpdateChecker {
         net.neoforged.neoforge.internal.KarmaBetaConfig.loadClient(root);
         net.neoforged.neoforge.internal.KarmaRustRuntime.initialize(root);
         Path patch = findPatchJson(root);
-        KarmaClientDefaults.applyOnce(root, patch, normalize(currentVersion()));
+        String current = normalize(currentVersion());
+        KarmaClientDefaults.applyOnce(root, patch, current);
         KarmaFpsDefaults.applyOnce(root);
         if (patch == null) return;
         Path instance = resolveInstanceRoot(patch);
         if (instance == null) return;
-        net.neoforged.neoforge.internal.KarmaTrial.watch(root, normalize(currentVersion()), List.of(patch, instance.resolve("mmc-pack.json"), instance.resolve("instance.cfg")));
+        Set<Path> targetSet = new LinkedHashSet<>();
+        targetSet.add(patch.toAbsolutePath().normalize());
+        targetSet.add(instance.resolve("mmc-pack.json").toAbsolutePath().normalize());
+        targetSet.add(instance.resolve("instance.cfg").toAbsolutePath().normalize());
+        for (Path base : findLibraryBases(root, patch, current)) {
+            targetSet.add(base.resolve(KarmaDownload.EARLYDISPLAY_REL).toAbsolutePath().normalize());
+            targetSet.add(base.resolve(KarmaDownload.MODLAUNCHER_REL).toAbsolutePath().normalize());
+        }
+        net.neoforged.neoforge.internal.KarmaTrial.watch(root, current, new ArrayList<>(targetSet));
         if (SHUTDOWN_HOOK.compareAndSet(false, true)) {
             net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.GameShuttingDownEvent event) ->
                     net.neoforged.neoforge.internal.KarmaTrial.confirmOnShutdown(root, normalize(currentVersion())));
@@ -200,18 +209,19 @@ public final class KarmaUpdateChecker {
                 long instWeight = r.installerName() != null ? assetWeight(r.installerName(), currentVer) : 0;
                 long uniWeight = r.universalName() != null ? assetWeight(r.universalName(), currentVer) : 0;
                 long totalWeight = instWeight + uniWeight;
-                long doneWeight = 0;
-                if (r.installerUrl() != null && r.installerName() != null) {
-                    instFile = updates.resolve(r.installerName());
-                    fetchWeighted(progress, doneWeight, instWeight, totalWeight, HTTP_CLIENT, release, r.installerUrl(), instFile, newVer,
+                boolean hasInst = r.installerUrl() != null && r.installerName() != null;
+                boolean hasUni = r.universalUrl() != null && r.universalName() != null;
+                if (hasInst) instFile = updates.resolve(r.installerName());
+                if (hasUni) uniFile = updates.resolve(r.universalName());
+                if (hasInst && hasUni) {
+                    downloadPairParallel(progress, instFile, uniFile, instWeight, uniWeight, totalWeight,
+                            r, newVer, previous, currentVer, manifest);
+                } else if (hasInst) {
+                    fetchWeighted(progress, 0L, instWeight, totalWeight, HTTP_CLIENT, release, r.installerUrl(), instFile, newVer,
                             previous.resolve("neoforge-" + currentVer + "-installer.jar"), currentVer, manifest);
-                    doneWeight += instWeight;
-                }
-                if (r.universalUrl() != null && r.universalName() != null) {
-                    uniFile = updates.resolve(r.universalName());
-                    fetchWeighted(progress, doneWeight, uniWeight, totalWeight, HTTP_CLIENT, release, r.universalUrl(), uniFile, newVer,
+                } else if (hasUni) {
+                    fetchWeighted(progress, 0L, uniWeight, totalWeight, HTTP_CLIENT, release, r.universalUrl(), uniFile, newVer,
                             previous.resolve("neoforge-" + currentVer + "-universal.jar"), currentVer, manifest);
-                    doneWeight += uniWeight;
                 }
                 if (instFile == null && uniFile == null) throw new IllegalStateException("no downloaded jar");
                 if (instFile != null) verifyZip(instFile, "version.json");
@@ -385,6 +395,92 @@ public final class KarmaUpdateChecker {
         return delta > 0 && delta < full ? delta : full;
     }
 
+    private static void downloadPairParallel(KarmaDownload.Progress sink, Path instFile, Path uniFile,
+            long instWeight, long uniWeight, long totalWeight, Result r, String newVer, Path previous, String currentVer,
+            @Nullable Map<String, KarmaDownload.ManifestAsset> manifest) throws Exception {
+        final Object lock = new Object();
+        final float[] frac = { 0f, 0f };
+        final long[] done = { 0L, 0L };
+        final long[] total = { instWeight, uniWeight };
+        final long[] bps = { 0L, 0L };
+        final long[] saved = { 0L, 0L };
+        final String[] phase = { "download", "download" };
+        final String[] label = { "Загрузка " + r.installerName(), "Загрузка " + r.universalName() };
+        final float[] maxMapped = { 0f };
+
+        java.util.function.IntFunction<KarmaDownload.Progress> perTask = idx -> new KarmaDownload.Progress() {
+            @Override
+            public void update(String p, String l, float f) {
+                updateStats(p, l, f, done[idx], total[idx], bps[idx], saved[idx]);
+            }
+
+            @Override
+            public void updateStats(String p, String l, float f, long d, long t, long b, long s) {
+                synchronized (lock) {
+                    phase[idx] = p;
+                    label[idx] = l;
+                    frac[idx] = Math.max(frac[idx], Math.max(0f, Math.min(1f, f)));
+                    done[idx] = d;
+                    if (t > 0) total[idx] = t;
+                    bps[idx] = b;
+                    saved[idx] = Math.max(saved[idx], s);
+                    float combined = totalWeight > 0
+                            ? (frac[0] * instWeight + frac[1] * uniWeight) / totalWeight
+                            : (frac[0] + frac[1]) * 0.5f;
+                    if (combined > maxMapped[0]) maxMapped[0] = combined;
+                    else combined = maxMapped[0];
+                    String combPhase = ("apply".equals(phase[0]) || "apply".equals(phase[1])) ? "apply"
+                            : ("delta".equals(phase[0]) || "delta".equals(phase[1])) ? "delta" : "download";
+                    String combLabel = frac[0] >= 1f ? label[1] : frac[1] >= 1f ? label[0] : (label[0] + " + universal");
+                    sink.updateStats(combPhase, combLabel, Math.max(0f, Math.min(1f, combined)),
+                            done[0] + done[1], total[0] + total[1], bps[0] + bps[1], saved[0] + saved[1]);
+                }
+            }
+        };
+
+        java.util.concurrent.ExecutorService dlExec = java.util.concurrent.Executors.newFixedThreadPool(2, runnable -> {
+            Thread t = new Thread(runnable, "karma-ota-dl");
+            t.setDaemon(true);
+            return t;
+        });
+        try {
+            java.util.concurrent.Future<?> fInst = dlExec.submit(() -> {
+                KarmaDownload.fetch(HTTP_CLIENT, release, r.installerUrl(), instFile, newVer,
+                        previous.resolve("neoforge-" + currentVer + "-installer.jar"), currentVer, perTask.apply(0), CANCEL_REQUESTED, manifest);
+                return null;
+            });
+            java.util.concurrent.Future<?> fUni = dlExec.submit(() -> {
+                KarmaDownload.fetch(HTTP_CLIENT, release, r.universalUrl(), uniFile, newVer,
+                        previous.resolve("neoforge-" + currentVer + "-universal.jar"), currentVer, perTask.apply(1), CANCEL_REQUESTED, manifest);
+                return null;
+            });
+            Throwable firstError = null;
+            try {
+                fInst.get();
+            } catch (java.util.concurrent.ExecutionException ee) {
+                firstError = ee.getCause();
+                fUni.cancel(true);
+            }
+            try {
+                fUni.get();
+            } catch (java.util.concurrent.ExecutionException ee) {
+                if (firstError == null) firstError = ee.getCause();
+            } catch (java.util.concurrent.CancellationException ce) {
+                if (firstError == null) firstError = ce;
+            }
+            if (firstError != null) {
+                if (CANCEL_REQUESTED.get() && !(firstError instanceof java.util.concurrent.CancellationException)) {
+                    throw new java.util.concurrent.CancellationException("Download cancelled");
+                }
+                if (firstError instanceof Exception ex) throw ex;
+                if (firstError instanceof Error err) throw err;
+                throw new RuntimeException(firstError);
+            }
+        } finally {
+            dlExec.shutdownNow();
+        }
+    }
+
     private static void fetchWeighted(KarmaDownload.Progress sink, long baseDone, long weight, long total,
             HttpClient client, JsonObject releaseJson, String url, Path target, String version, Path base, String current,
             @Nullable Map<String, KarmaDownload.ManifestAsset> manifest) throws Exception {
@@ -485,12 +581,13 @@ public final class KarmaUpdateChecker {
                 Asset inst = pickAsset(json, "-installer.jar");
                 Asset uni = pickAsset(json, "-universal.jar");
                 if (inst == null || uni == null) throw new IllegalStateException("Incomplete release");
+                boolean deltaAvailable = hasDeltaAsset(json, inst.name, current) || hasDeltaAsset(json, uni.name, current);
                 release = json;
                 RESULT.set(new Result(true, tag, releaseUrl,
                         inst != null ? inst.name : null, inst != null ? inst.url : null,
                         uni != null ? uni.name : null, uni != null ? uni.url : null,
-                        Status.AVAILABLE, null));
-                LOGGER.info("Karma update available: {} (current {})", tag, currentVersion());
+                        Status.AVAILABLE, null, deltaAvailable));
+                LOGGER.info("Karma update available: {} (current {}, delta={})", tag, currentVersion(), deltaAvailable);
             } else {
                 String ver = currentVersion();
                 RESULT.set(new Result(false, tag, releaseUrl, null, null, null, null,
@@ -567,6 +664,16 @@ public final class KarmaUpdateChecker {
 
         Map<String, JsonElement> oldLibs = libraryMap(patch.get("libraries"));
         Set<String> oldVersionNames = libraryNames(oldVersionJson == null ? null : oldVersionJson.get("libraries"));
+        Set<String> newBundledGA = new LinkedHashSet<>();
+        if (newVersionJson != null && newVersionJson.has("libraries") && newVersionJson.get("libraries").isJsonArray()) {
+            for (JsonElement el : newVersionJson.getAsJsonArray("libraries")) {
+                if (!el.isJsonObject()) continue;
+                String name = str(el.getAsJsonObject(), "name");
+                if (name != null && isKarmaBundledCoordinate(name)) {
+                    newBundledGA.add(groupArtifact(name));
+                }
+            }
+        }
         Set<String> excludedLibs = new LinkedHashSet<>();
         for (String oldName : oldVersionNames) {
             if (!oldLibs.containsKey(oldName)) excludedLibs.add(oldName);
@@ -577,9 +684,12 @@ public final class KarmaUpdateChecker {
         JsonArray newLibs = new JsonArray();
         Set<String> addedLibs = new LinkedHashSet<>();
         for (Map.Entry<String, JsonElement> e : oldLibs.entrySet()) {
-            if (!oldVersionNames.contains(e.getKey())) {
+            String key = e.getKey();
+            // Always let fresh newVersionJson entries replace earlydisplay/modlauncher coordinates so sha1/size/url stay current.
+            boolean overriddenByNewBundled = isKarmaBundledCoordinate(key) && newBundledGA.contains(groupArtifact(key));
+            if (!oldVersionNames.contains(key) && !overriddenByNewBundled) {
                 newLibs.add(e.getValue().deepCopy());
-                addedLibs.add(e.getKey());
+                addedLibs.add(key);
             }
         }
         if (newVersionJson != null && newVersionJson.has("libraries")) {
@@ -722,6 +832,42 @@ public final class KarmaUpdateChecker {
 
     private static Set<String> libraryNames(@Nullable JsonElement libraries) {
         return libraryMap(libraries).keySet();
+    }
+
+    private static boolean isKarmaBundledCoordinate(String name) {
+        return name.startsWith("net.neoforged.fancymodloader:earlydisplay:")
+                || name.startsWith("cpw.mods:modlauncher:");
+    }
+
+    private static String groupArtifact(String coord) {
+        int first = coord.indexOf(':');
+        if (first < 0) return coord;
+        int second = coord.indexOf(':', first + 1);
+        return second < 0 ? coord : coord.substring(0, second);
+    }
+
+    private static boolean hasDeltaAsset(JsonObject releaseJson, String fullName, String currentVer) {
+        if (currentVer == null || currentVer.isEmpty() || !releaseJson.has("assets") || !releaseJson.get("assets").isJsonArray()) {
+            return false;
+        }
+        String deltaName = fullName + ".from-" + currentVer + ".kdl";
+        long fullSize = -1L;
+        long deltaSize = -1L;
+        boolean deltaValid = false;
+        for (JsonElement el : releaseJson.getAsJsonArray("assets")) {
+            if (!el.isJsonObject()) continue;
+            JsonObject a = el.getAsJsonObject();
+            String n = str(a, "name");
+            if (fullName.equals(n) && a.has("size") && a.get("size").isJsonPrimitive()) {
+                fullSize = a.get("size").getAsLong();
+            } else if (deltaName.equals(n) && a.has("size") && a.get("size").isJsonPrimitive()) {
+                String dl = str(a, "browser_download_url");
+                String digest = str(a, "digest");
+                deltaSize = a.get("size").getAsLong();
+                deltaValid = isAllowedDownloadUrl(dl) && digest != null && digest.startsWith("sha256:");
+            }
+        }
+        return deltaValid && deltaSize > 0 && fullSize > 0 && deltaSize < fullSize;
     }
 
     private static Set<String> defaultSkippedLibraries() {
@@ -925,12 +1071,12 @@ public final class KarmaUpdateChecker {
             bash.append("sleep 1\n");
             bash.append("ROLLBACK=''\n");
             bash.append("cleanup_fail() {\n");
-            bash.append("  echo \"$ROLLBACK\" | while IFS='|' read -r kind dst bak; do\n");
+            bash.append("  printf '%s\\n' \"$ROLLBACK\" | while IFS='|' read -r kind dst bak; do\n");
             bash.append("    [ -z \"$kind\" ] && continue\n");
             bash.append("    if [ \"$kind\" = 'R' ] && [ -f \"$bak\" ]; then mv -f \"$bak\" \"$dst\" || true; fi\n");
             bash.append("    if [ \"$kind\" = 'N' ]; then rm -f \"$dst\" || true; fi\n");
             bash.append("  done\n");
-            bash.append("  echo \"ERROR\" >> \"$LOG\"\n");
+            bash.append("  printf '%s\\n' \"ERROR\" >> \"$LOG\"\n");
             bash.append("}\n");
             bash.append("trap cleanup_fail EXIT\n");
             for (FileOp op : ops) {
@@ -943,17 +1089,18 @@ public final class KarmaUpdateChecker {
                 bash.append("cp -f \"$SRC\" \"$DST.karma.tmp\" && mv -f \"$DST.karma.tmp\" \"$DST\"\n");
             }
             for (Path cache : deleteCaches) {
-                bash.append("rm -f '").append(escSh(cache.toAbsolutePath().toString())).append("'\n");
+                bash.append("rm -f '").append(escSh(cache.toAbsolutePath().toString())).append("' || true\n");
             }
-            for (FileOp op : ops) {
-                bash.append("rm -f '").append(escSh(op.target.toAbsolutePath().toString())).append(".karma.bak'\n");
-            }
-            bash.append("echo \"OK $(date -u +%Y-%m-%dT%H:%M:%SZ)\" >> \"$LOG\"\n");
             bash.append("trap - EXIT\n");
+            for (FileOp op : ops) {
+                bash.append("rm -f '").append(escSh(op.target.toAbsolutePath().toString())).append(".karma.bak' || true\n");
+            }
+            bash.append("printf 'OK %s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" >> \"$LOG\"\n");
             Files.writeString(sh, bash.toString(), StandardCharsets.UTF_8);
             try { sh.toFile().setExecutable(true); } catch (Throwable ignored) {}
-            new ProcessBuilder("sh", sh.toAbsolutePath().toString())
+            new ProcessBuilder("sh", "-c", "nohup sh \"$1\" >/dev/null 2>&1 &", "karma-apply", sh.toAbsolutePath().toString())
                     .directory(gameDir.toFile())
+                    .redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")))
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .redirectError(ProcessBuilder.Redirect.DISCARD)
                     .start();
@@ -1048,11 +1195,17 @@ public final class KarmaUpdateChecker {
     public record Result(boolean available, @Nullable String latest, @Nullable String url,
             @Nullable String installerName, @Nullable String installerUrl,
             @Nullable String universalName, @Nullable String universalUrl,
-            Status status, @Nullable String statusText) {
-        static final Result NONE = new Result(false, null, null, null, null, null, null, Status.NONE, null);
-        static final Result DISABLED = new Result(false, null, null, null, null, null, null, Status.DISABLED, "Проверка обновлений отключена");
+            Status status, @Nullable String statusText, boolean deltaAvailable) {
+        public Result(boolean available, @Nullable String latest, @Nullable String url,
+                @Nullable String installerName, @Nullable String installerUrl,
+                @Nullable String universalName, @Nullable String universalUrl,
+                Status status, @Nullable String statusText) {
+            this(available, latest, url, installerName, installerUrl, universalName, universalUrl, status, statusText, false);
+        }
+        static final Result NONE = new Result(false, null, null, null, null, null, null, Status.NONE, null, false);
+        static final Result DISABLED = new Result(false, null, null, null, null, null, null, Status.DISABLED, "Проверка обновлений отключена", false);
         Result withStatus(Status s, @Nullable String text) {
-            return new Result(available, latest, url, installerName, installerUrl, universalName, universalUrl, s, text);
+            return new Result(available, latest, url, installerName, installerUrl, universalName, universalUrl, s, text, deltaAvailable);
         }
     }
 

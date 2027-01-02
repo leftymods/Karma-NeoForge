@@ -1,15 +1,16 @@
 --- a/net/minecraft/world/level/chunk/storage/RegionFileVersion.java
 +++ b/net/minecraft/world/level/chunk/storage/RegionFileVersion.java
-@@ -48,12 +_,21 @@
+@@ -48,12 +_,22 @@
              p_321471_ -> new BufferedOutputStream(new LZ4BlockOutputStream(p_321471_))
          )
      );
++    private static final int ZSTD_LEVEL = Math.max(1, Math.min(19, Integer.getInteger("karma.zstd.level", 2)));
 +    public static final RegionFileVersion VERSION_ZSTD = register(
 +        new RegionFileVersion(
 +            5,
 +            "zstd",
 +            in -> new FastBufferedInputStream(new com.github.luben.zstd.ZstdInputStream(in, com.github.luben.zstd.RecyclingBufferPool.INSTANCE)),
-+            out -> new BufferedOutputStream(new com.github.luben.zstd.ZstdOutputStream(out, com.github.luben.zstd.RecyclingBufferPool.INSTANCE, 3))
++            out -> new BufferedOutputStream(new com.github.luben.zstd.ZstdOutputStream(out, com.github.luben.zstd.RecyclingBufferPool.INSTANCE, ZSTD_LEVEL))
 +        )
 +    );
      public static final RegionFileVersion VERSION_CUSTOM = register(new RegionFileVersion(127, null, p_323443_ -> {
@@ -18,7 +19,7 @@
          throw new UnsupportedOperationException();
      }));
 -    public static final RegionFileVersion DEFAULT = VERSION_DEFLATE;
-+    // KarmaNeoForge: default to Zstd (level 3) for best disk savings & fast IO while keeping LZ4/GZIP/DEFLATE read compatibility.
++    // KarmaNeoForge: default to Zstd (default level 2, configurable via -Dkarma.zstd.level) for fast IO & disk savings while keeping LZ4/GZIP/DEFLATE read compatibility.
 +    public static final RegionFileVersion DEFAULT = VERSION_ZSTD;
      private static volatile RegionFileVersion selected = DEFAULT;
      private final int id;

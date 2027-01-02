@@ -3,6 +3,7 @@ package net.neoforged.neoforge.internal;
 import com.github.luben.zstd.RecyclingBufferPool;
 import com.github.luben.zstd.ZstdInputStream;
 import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -29,9 +30,10 @@ public final class KarmaDelta {
         if (size <= 0 || size > MAX_OUTPUT_BYTES) throw new IOException("Unexpected jar size: " + size);
         long written = 0;
         long total = size;
+        long lastReportNs = 0L;
         try (var old = new RandomAccessFile(base.toFile(), "r");
                 var rawIn = new DataInputStream(new BufferedInputStream(Files.newInputStream(patch)));
-                var out = Files.newOutputStream(output)) {
+                var out = new BufferedOutputStream(Files.newOutputStream(output), 65536)) {
             int magic = rawIn.readInt();
             boolean isV2;
             if (magic == MAGIC_KDL1) {
@@ -66,7 +68,13 @@ public final class KarmaDelta {
                     out.write(block, 0, (int) length);
                     written += length;
                     size -= length;
-                    if (progress != null) progress.accept((double) written / total);
+                    if (progress != null) {
+                        long nowNs = System.nanoTime();
+                        if (size == 0 || lastReportNs == 0L || nowNs - lastReportNs >= 80_000_000L) {
+                            lastReportNs = nowNs;
+                            progress.accept((double) written / total);
+                        }
+                    }
                 }
                 if (input.read() != -1) throw new IOException("Trailing delta data");
                 if (isV2 && rawIn.read() != -1) throw new IOException("Trailing delta data after Zstd frame");

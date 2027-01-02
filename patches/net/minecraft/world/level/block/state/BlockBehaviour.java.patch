@@ -66,12 +66,16 @@
      protected SoundType getSoundType(BlockState p_320941_) {
          return this.soundType;
      }
-@@ -393,6 +_,13 @@
+@@ -393,6 +_,17 @@
          return this.properties.destroyTime;
      }
  
 +    protected boolean isAir(BlockState state) {
 +        return ((BlockStateBase)state).isAir;
++    }
++
++    public static void clearStateCacheDedup() {
++        BlockBehaviour.BlockStateBase.Cache.clearDedupCache();
 +    }
 +
 +    // Neo: Holds the loot table for this block's drops. Used for getLootTable method.
@@ -149,7 +153,7 @@
          public SoundType getSoundType() {
              return this.getBlock().getSoundType(this.asState());
          }
-@@ -860,7 +_,56 @@
+@@ -860,7 +_,60 @@
          }
  
          static final class Cache {
@@ -160,6 +164,10 @@
 +                Cache candidate = new Cache(state);
 +                Cache existing = DEDUP_CACHE.putIfAbsent(candidate, candidate);
 +                return existing != null ? existing : candidate;
++            }
++
++            static void clearDedupCache() {
++                DEDUP_CACHE.clear();
 +            }
 +
 +            @Override

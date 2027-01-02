@@ -8,7 +8,14 @@
          ChunkPos chunkpos = new ChunkPos(p_188234_.getInt("xPos"), p_188234_.getInt("zPos"));
          if (!Objects.equals(p_188233_, chunkpos)) {
              LOGGER.error("Chunk file at {} is in the wrong location; relocating. (Expected {}, got {})", p_188233_, p_188233_, chunkpos);
-@@ -105,6 +_,7 @@
+@@ -101,10 +_,13 @@
+         Codec<PalettedContainerRO<Holder<Biome>>> codec = makeBiomeCodec(registry);
+         boolean flag2 = false;
+ 
+-        for (int j = 0; j < listtag.size(); j++) {
++        boolean sectionHadErrors = false;
++        try {
++            for (int j = 0; j < listtag.size(); j++) {
              CompoundTag compoundtag = listtag.getCompound(j);
              int k = compoundtag.getByte("Y");
              int l = p_188231_.getSectionIndexFromSectionY(k);
@@ -25,7 +32,7 @@
                  p_188232_.checkConsistencyWithBlocks(sectionpos, levelchunksection);
              }
  
-@@ -142,12 +_,16 @@
+@@ -142,14 +_,22 @@
                      flag2 = true;
                  }
  
@@ -38,12 +45,19 @@
 +                    levellightengine.queueSectionData(LightLayer.BLOCK, sectionpos, new DataLayer(compoundtag.getByteArray("BlockLight")));
                  }
  
-                 if (flag4) {
+-                if (flag4) {
 -                    levellightengine.queueSectionData(LightLayer.SKY, SectionPos.of(p_188233_, k), new DataLayer(compoundtag.getByteArray("SkyLight")));
-+                    levellightengine.queueSectionData(LightLayer.SKY, sectionpos, new DataLayer(compoundtag.getByteArray("SkyLight")));
++                    if (flag4) {
++                        levellightengine.queueSectionData(LightLayer.SKY, sectionpos, new DataLayer(compoundtag.getByteArray("SkyLight")));
++                    }
                  }
              }
++        } finally {
++            sectionHadErrors = Boolean.TRUE.equals(SECTION_HAD_ERRORS.get());
++            SECTION_HAD_ERRORS.remove();
          }
+ 
+         long k1 = p_188234_.getLong("InhabitedTime");
 @@ -183,6 +_,8 @@
                  postLoadChunk(p_188231_, p_188234_),
                  blendingdata
@@ -53,15 +67,14 @@
          } else {
              ProtoChunkTicks<Block> protochunkticks = ProtoChunkTicks.load(
                  p_188234_.getList("block_ticks", 10), p_258992_ -> BuiltInRegistries.BLOCK.getOptional(ResourceLocation.tryParse(p_258992_)), p_188233_
-@@ -209,11 +_,14 @@
+@@ -209,11 +_,13 @@
              }
          }
  
 -        chunkaccess.setLightCorrect(flag);
 +        if (p_188234_.contains(net.neoforged.neoforge.attachment.AttachmentHolder.ATTACHMENTS_NBT_KEY, net.minecraft.nbt.Tag.TAG_COMPOUND))
 +            chunkaccess.readAttachmentsFromNBT(p_188231_.registryAccess(), p_188234_.getCompound(net.neoforged.neoforge.attachment.AttachmentHolder.ATTACHMENTS_NBT_KEY));
-+        chunkaccess.setLightCorrect(flag && !Boolean.TRUE.equals(SECTION_HAD_ERRORS.get()));
-+        SECTION_HAD_ERRORS.remove();
++        chunkaccess.setLightCorrect(flag && !sectionHadErrors);
          CompoundTag compoundtag2 = p_188234_.getCompound("Heightmaps");
          EnumSet<Heightmap.Types> enumset = EnumSet.noneOf(Heightmap.Types.class);
  
@@ -94,7 +107,7 @@
          LOGGER.error("Recoverable errors when loading section [{}, {}, {}]: {}", p_188240_.x, p_188241_, p_188240_.z, p_188242_);
      }
  
-+    private record CachedBiomeCodec(Registry<Biome> registry, Codec<PalettedContainerRO<Holder<Biome>>> codec) {
++    private record CachedBiomeCodec(java.lang.ref.WeakReference<Registry<Biome>> registryRef, Codec<PalettedContainerRO<Holder<Biome>>> codec) {
 +    }
 +
 +    private static volatile CachedBiomeCodec CACHED_BIOME_CODEC;
@@ -102,13 +115,13 @@
      private static Codec<PalettedContainerRO<Holder<Biome>>> makeBiomeCodec(Registry<Biome> p_188261_) {
 -        return PalettedContainer.codecRO(
 +        CachedBiomeCodec cached = CACHED_BIOME_CODEC;
-+        if (cached != null && cached.registry() == p_188261_) {
++        if (cached != null && cached.registryRef().get() == p_188261_) {
 +            return cached.codec();
 +        }
 +        Codec<PalettedContainerRO<Holder<Biome>>> codec = PalettedContainer.codecRO(
              p_188261_.asHolderIdMap(), p_188261_.holderByNameCodec(), PalettedContainer.Strategy.SECTION_BIOMES, p_188261_.getHolderOrThrow(Biomes.PLAINS)
          );
-+        CACHED_BIOME_CODEC = new CachedBiomeCodec(p_188261_, codec);
++        CACHED_BIOME_CODEC = new CachedBiomeCodec(new java.lang.ref.WeakReference<>(p_188261_), codec);
 +        return codec;
      }
  

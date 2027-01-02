@@ -25,6 +25,7 @@ public final class KarmaBetaConfig {
     private static final String KEY_HIDE_NOTICE = "hideBetaNotice";
     private static final String KEY_CUSTOM_JAVA = "customJavaEnabled";
     private static final String KEY_FERRITE = "ferriteModeEnabled";
+    private static final String KEY_NVIDIUM = "nvidiumEnabled";
 
     private static volatile boolean loaded = false;
     private static volatile boolean activeIsServer = false;
@@ -32,7 +33,9 @@ public final class KarmaBetaConfig {
     private static volatile boolean hideNotice = false;
     private static volatile boolean customJavaEnabled = true;
     private static volatile boolean ferriteModeEnabled = true;
+    private static volatile boolean nvidiumEnabled = false;
     private static volatile Path activeFile;
+    private static volatile Path failedFile;
 
     private KarmaBetaConfig() {}
 
@@ -42,9 +45,10 @@ public final class KarmaBetaConfig {
     }
 
     public static void loadClientIfNeeded(Path gameDir) {
-        if (!loaded && gameDir != null) {
-            loadClient(gameDir);
-        }
+        if (loaded || gameDir == null) return;
+        Path file = gameDir.resolve("config").resolve(FILE_NAME);
+        if (file.equals(failedFile)) return;
+        loadClient(gameDir);
     }
 
     public static void loadServer(Path serverDir) {
@@ -65,6 +69,7 @@ public final class KarmaBetaConfig {
                 props.load(in);
             } catch (IOException e) {
                 LOGGER.warn("Failed to read {}: {}", file, e.getMessage());
+                failedFile = file;
                 return;
             }
             activeFile = file;
@@ -73,6 +78,7 @@ public final class KarmaBetaConfig {
             hideNotice = Boolean.parseBoolean(props.getProperty(KEY_HIDE_NOTICE, "false"));
             customJavaEnabled = Boolean.parseBoolean(props.getProperty(KEY_CUSTOM_JAVA, "true"));
             ferriteModeEnabled = Boolean.parseBoolean(props.getProperty(KEY_FERRITE, "true"));
+            nvidiumEnabled = Boolean.parseBoolean(props.getProperty(KEY_NVIDIUM, "false"));
             if (marker == null || !Files.exists(marker)) {
                 betaEnabled = false;
                 customJavaEnabled = true;
@@ -87,9 +93,13 @@ public final class KarmaBetaConfig {
             hideNotice = false;
             customJavaEnabled = true;
             ferriteModeEnabled = true;
+            nvidiumEnabled = false;
             savedOk = save(file, isServer);
         }
         loaded = true;
+        if (file.equals(failedFile)) {
+            failedFile = null;
+        }
         if (savedOk && marker != null && !Files.exists(marker)) {
             try {
                 Files.createDirectories(marker.getParent());
@@ -101,8 +111,8 @@ public final class KarmaBetaConfig {
         if (migrated) {
             LOGGER.info("Migrated {} to defaults v5 (betaFeaturesEnabled=false, customJavaEnabled=true, ferriteModeEnabled=true)", file.getFileName());
         }
-        LOGGER.info("Loaded {} (betaFeaturesEnabled={}, hideBetaNotice={}, customJavaEnabled={}, ferriteModeEnabled={})",
-                file.getFileName(), betaEnabled, hideNotice, customJavaEnabled, ferriteModeEnabled);
+        LOGGER.info("Loaded {} (betaFeaturesEnabled={}, hideBetaNotice={}, customJavaEnabled={}, ferriteModeEnabled={}, nvidiumEnabled={})",
+                file.getFileName(), betaEnabled, hideNotice, customJavaEnabled, ferriteModeEnabled, nvidiumEnabled);
     }
 
     public static boolean isBetaEnabled() {
@@ -119,6 +129,15 @@ public final class KarmaBetaConfig {
 
     public static boolean isFerriteModeEnabled() {
         return ferriteModeEnabled;
+    }
+
+    public static boolean isNvidiumEnabled() {
+        return nvidiumEnabled;
+    }
+
+    public static synchronized void setNvidiumEnabled(boolean enabled) {
+        nvidiumEnabled = enabled;
+        saveCurrent();
     }
 
     public static synchronized void setBetaEnabled(boolean enabled) {
@@ -161,6 +180,7 @@ public final class KarmaBetaConfig {
             props.setProperty(KEY_CUSTOM_JAVA, Boolean.toString(customJavaEnabled));
             props.setProperty(KEY_FERRITE, Boolean.toString(ferriteModeEnabled));
             if (!isServer) {
+                props.setProperty(KEY_NVIDIUM, Boolean.toString(nvidiumEnabled));
                 props.setProperty(KEY_HIDE_NOTICE, Boolean.toString(hideNotice));
             }
             String comment = isServer

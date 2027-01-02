@@ -22,7 +22,7 @@
      private SocketAddress address;
      @Nullable
      private volatile PacketListener disconnectListener;
-@@ -107,6 +_,11 @@
+@@ -107,6 +_,45 @@
      private volatile DisconnectionDetails delayedDisconnect;
      @Nullable
      BandwidthDebugMonitor bandwidthDebugMonitor;
@@ -30,11 +30,45 @@
 +    private volatile ProtocolInfo<?> inboundProtocol;
 +    @Nullable
 +    private volatile ProtocolInfo<?> outboundProtocol;
-+    private volatile int bulkPlayEpoch;
++    private final java.util.concurrent.atomic.AtomicInteger bulkPlayEpoch = new java.util.concurrent.atomic.AtomicInteger();
++    private final java.util.concurrent.atomic.AtomicInteger inboundProtocolGen = new java.util.concurrent.atomic.AtomicInteger();
++    private volatile boolean quicAuthBound;
++    private boolean bulkBatchActive;
++    private static final int MAX_DEFERRED_BULK_PACKETS = 64;
++    private static final int BULK_PREALLOC_BYTES = 32768;
++    @Nullable
++    private java.util.ArrayDeque<DeferredBulkPacket> deferredBulkPackets;
++
++    private record DeferredBulkPacket(int epoch, Packet<?> packet) {}
++
++    private static final class BulkFallbackListener implements ChannelFutureListener {
++        private final Connection connection;
++        private final Packet<?> packet;
++        private final boolean flush;
++
++        BulkFallbackListener(Connection connection, Packet<?> packet, boolean flush) {
++            this.connection = connection;
++            this.packet = packet;
++            this.flush = flush;
++        }
++
++        @Override
++        public void operationComplete(ChannelFuture future) {
++            if (!future.isSuccess()) {
++                future.channel().close();
++                Channel main = this.connection.channel;
++                if (main != null && main.isActive()) {
++                    LOGGER.debug("KMC2 bulk write failed for {}, retrying on main stream: {}", this.packet.getClass().getSimpleName(), String.valueOf(future.cause()));
++                    ChannelFuture retry = this.flush ? main.writeAndFlush(this.packet) : main.write(this.packet);
++                    retry.addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
++                }
++            }
++        }
++    }
  
      public Connection(PacketFlow p_129482_) {
          this.receiving = p_129482_;
-@@ -116,15 +_,28 @@
+@@ -116,15 +_,31 @@
      public void channelActive(ChannelHandlerContext p_129525_) throws Exception {
          super.channelActive(p_129525_);
          this.channel = p_129525_.channel();
@@ -56,9 +90,12 @@
 +        if (this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel qsc) {
 +            net.neoforged.neoforge.network.quic.KarmaQuicTransport.closeBulkStream(qsc);
 +            if (this.receiving == PacketFlow.CLIENTBOUND) {
-+                net.neoforged.neoforge.network.quic.KarmaQuicTransport.setBulkFrameReceiver(qsc, null);
++                net.neoforged.neoforge.network.quic.KarmaQuicTransport.setBulkFrameReceiver(qsc, (java.util.function.ObjIntConsumer<io.netty.buffer.ByteBuf>)null);
++                net.neoforged.neoforge.network.quic.KarmaQuicTransport.setBulkFrameReceiver(qsc, (Consumer<io.netty.buffer.ByteBuf>)null);
 +            }
 +        }
++        this.deferredBulkPackets = null;
++        this.bulkBatchActive = false;
          this.disconnect(Component.translatable("disconnect.endOfStream"));
 +        net.neoforged.neoforge.network.connection.ConnectionUtils.removeConnection(p_129527_);
      }
@@ -78,17 +115,41 @@
                      DisconnectionDetails disconnectiondetails;
                      if (packetlistener != null) {
                          disconnectiondetails = packetlistener.createDisconnectionInfo(component, p_129534_);
-@@ -226,6 +_,9 @@
+@@ -176,6 +_,10 @@
+                 throw new IllegalStateException("Received a packet before the packet listener was initialized");
+             } else {
+                 if (packetlistener.shouldHandleMessage(p_129488_)) {
++                    int respawnEpoch = -1;
++                    if (this.receiving == PacketFlow.CLIENTBOUND && p_129488_ instanceof net.minecraft.network.protocol.game.ClientboundRespawnPacket) {
++                        respawnEpoch = this.bulkPlayEpoch.incrementAndGet();
++                    }
+                     try {
+                         genericsFtw(p_129488_, packetlistener);
+                     } catch (RunningOnDifferentThreadException runningondifferentthreadexception) {
+@@ -187,6 +_,9 @@
+                     }
+ 
+                     this.receivedPackets++;
++                    if (respawnEpoch >= 0 && this.deferredBulkPackets != null && !this.deferredBulkPackets.isEmpty()) {
++                        this.drainDeferredBulkPackets(respawnEpoch);
++                    }
+                 }
+             }
+         }
+@@ -226,6 +_,12 @@
          if (p_320903_.flow() != this.getReceiving()) {
              throw new IllegalStateException("Invalid inbound protocol: " + p_320903_.id());
          } else {
-+            int nextEpoch = this.bulkPlayEpoch + 1;
-+            this.bulkPlayEpoch = nextEpoch;
++            this.inboundProtocolGen.incrementAndGet();
++            if (this.receiving == PacketFlow.CLIENTBOUND && p_320903_.id() == ConnectionProtocol.PLAY) {
++                this.bulkPlayEpoch.incrementAndGet();
++            }
++            this.deferredBulkPackets = null;
 +            this.inboundProtocol = p_320903_;
              this.packetListener = p_320940_;
              this.disconnectListener = null;
              UnconfiguredPipelineHandler.InboundConfigurationTask unconfiguredpipelinehandler$inboundconfigurationtask = UnconfiguredPipelineHandler.setupInboundProtocol(
-@@ -254,13 +_,24 @@
+@@ -254,13 +_,28 @@
              if (bundlerinfo != null) {
                  PacketBundleUnpacker packetbundleunpacker = new PacketBundleUnpacker(bundlerinfo);
                  unconfiguredpipelinehandler$outboundconfigurationtask = unconfiguredpipelinehandler$outboundconfigurationtask.andThen(
@@ -108,6 +169,10 @@
 +                this.channel.writeAndFlush(unconfiguredpipelinehandler$outboundconfigurationtask.andThen(p_319527_ -> {
 +                    this.outboundProtocol = p_319974_;
 +                    this.sendLoginDisconnect = flag;
++                    if (this.receiving == PacketFlow.SERVERBOUND && p_319974_.id() == ConnectionProtocol.PLAY) {
++                        this.bulkPlayEpoch.incrementAndGet();
++                    }
++                    this.bulkBatchActive = false;
 +                    if (p_319974_.id() != ConnectionProtocol.PLAY && this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel qscOut) {
 +                        net.neoforged.neoforge.network.quic.KarmaQuicTransport.closeBulkStream(qscOut);
 +                    }
@@ -115,7 +180,7 @@
              );
          }
      }
-@@ -343,7 +_,90 @@
+@@ -343,7 +_,193 @@
          }
      }
  
@@ -129,33 +194,100 @@
 +        if (!net.neoforged.neoforge.network.quic.KarmaQuicTransport.canSendBulkFrame(qsc)) {
 +            return false;
 +        }
-+        io.netty.buffer.ByteBuf raw = qsc.alloc().directBuffer(16384);
++        boolean isV2 = net.neoforged.neoforge.network.quic.KarmaQuicTransport.isAlpnV2(qsc);
++        int headroom = isV2 ? 12 : 8;
++        int epoch = isV2 ? this.bulkPlayEpoch.get() : 0;
++        io.netty.buffer.ByteBuf raw = qsc.alloc().directBuffer(BULK_PREALLOC_BYTES);
++        raw.writerIndex(headroom);
 +        try {
 +            ((net.minecraft.network.codec.StreamCodec<io.netty.buffer.ByteBuf, Packet<?>>)outProto.codec()).encode(raw, packet);
-+            return net.neoforged.neoforge.network.quic.KarmaQuicTransport.trySendBulkFrame(qsc, raw, flush);
 +        } catch (Throwable t) {
-+            LOGGER.debug("Failed to encode chunk for KMC2 bulk QUIC stream, using main stream: {}", t.toString());
-+            return false;
-+        } finally {
 +            raw.release();
++            LOGGER.debug("Failed to encode packet {} for KMC2 bulk QUIC stream, using main stream: {}", packet.getClass().getSimpleName(), t.toString());
++            return false;
++        }
++        ChannelFuture wf = net.neoforged.neoforge.network.quic.KarmaQuicTransport.trySendBulkFrameOwned(qsc, raw, headroom, isV2, epoch, flush);
++        if (wf == null) {
++            return false;
++        }
++        wf.addListener(new BulkFallbackListener(this, packet, flush));
++        return true;
++    }
++
++    private void dispatchBulkPacket(Packet<?> packet) {
++        PacketListener listener = this.packetListener;
++        ProtocolInfo<?> current = this.inboundProtocol;
++        if (listener != null && current != null && current.id() == ConnectionProtocol.PLAY && listener.shouldHandleMessage(packet)) {
++            try {
++                genericsFtw(packet, listener);
++            } catch (RunningOnDifferentThreadException ignored) {
++                // Normal: ClientPacketListener schedules packet application on the main thread.
++            } catch (RejectedExecutionException rejected) {
++                this.disconnect(Component.translatable("multiplayer.disconnect.server_shutdown"));
++                return;
++            } catch (ClassCastException castEx) {
++                LOGGER.error("Received {} that couldn't be processed on KMC2 bulk stream", packet.getClass(), castEx);
++                this.disconnect(Component.translatable("multiplayer.disconnect.invalid_packet"));
++                return;
++            }
++            this.receivedPackets++;
 +        }
 +    }
 +
++    private void drainDeferredBulkPackets(int currentEpoch) {
++        java.util.ArrayDeque<DeferredBulkPacket> queue = this.deferredBulkPackets;
++        if (queue == null || queue.isEmpty()) {
++            return;
++        }
++        int count = queue.size();
++        for (int i = 0; i < count; i++) {
++            DeferredBulkPacket entry = queue.pollFirst();
++            if (entry == null) {
++                break;
++            }
++            if (entry.epoch() == currentEpoch) {
++                if (this.isConnected()) {
++                    this.dispatchBulkPacket(entry.packet());
++                }
++            } else if (entry.epoch() > currentEpoch) {
++                queue.addLast(entry);
++            }
++        }
++    }
++
++    private static boolean isAllowedBulkPacket(Packet<?> packet, boolean isV2) {
++        if (packet instanceof net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket) {
++            return true;
++        }
++        return isV2 && (
++            packet instanceof net.minecraft.network.protocol.game.ClientboundChunkBatchStartPacket
++                || packet instanceof net.minecraft.network.protocol.game.ClientboundChunkBatchFinishedPacket
++                || packet instanceof net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket
++        );
++    }
++
 +    @SuppressWarnings("unchecked")
-+    private void handleQuicBulkFrame(io.netty.buffer.ByteBuf payload) {
++    private void handleQuicBulkFrame(io.netty.buffer.ByteBuf payload, int frameEpoch) {
 +        try {
-+            int epoch = this.bulkPlayEpoch;
++            boolean isV2 = frameEpoch >= 0;
++            int localEpoch = this.bulkPlayEpoch.get();
++            int localGen = this.inboundProtocolGen.get();
++            if (isV2) {
++                if (frameEpoch < localEpoch || frameEpoch > localEpoch + 1) {
++                    return;
++                }
++            }
 +            ProtocolInfo<?> inProto = this.inboundProtocol;
 +            if (inProto == null || inProto.id() != ConnectionProtocol.PLAY || !this.isConnected()) {
 +                return;
 +            }
 +            Packet<?> packet = ((net.minecraft.network.codec.StreamCodec<io.netty.buffer.ByteBuf, Packet<?>>)inProto.codec()).decode(payload);
-+            if (!(packet instanceof net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket)) {
++            if (!isAllowedBulkPacket(packet, isV2)) {
 +                LOGGER.warn("Rejected unexpected packet {} on KMC2 bulk QUIC stream", packet.getClass().getName());
 +                return;
 +            }
 +            if (payload.readableBytes() > 0) {
-+                LOGGER.warn("Rejected KMC2 bulk chunk frame with {} trailing bytes", payload.readableBytes());
++                LOGGER.warn("Rejected KMC2 bulk frame with {} trailing bytes", payload.readableBytes());
 +                return;
 +            }
 +            Channel ch = this.channel;
@@ -163,25 +295,29 @@
 +                return;
 +            }
 +            Runnable dispatch = () -> {
-+                if (this.isConnected() && this.bulkPlayEpoch == epoch) {
-+                    PacketListener listener = this.packetListener;
-+                    ProtocolInfo<?> current = this.inboundProtocol;
-+                    if (listener != null && current != null && current.id() == ConnectionProtocol.PLAY && listener.shouldHandleMessage(packet)) {
-+                        try {
-+                            genericsFtw(packet, listener);
-+                        } catch (RunningOnDifferentThreadException ignored) {
-+                            // Normal: ClientPacketListener schedules chunk application on the main thread.
-+                        } catch (RejectedExecutionException rejected) {
-+                            this.disconnect(Component.translatable("multiplayer.disconnect.server_shutdown"));
-+                            return;
-+                        } catch (ClassCastException castEx) {
-+                            LOGGER.error("Received {} that couldn't be processed on KMC2 bulk stream", packet.getClass(), castEx);
-+                            this.disconnect(Component.translatable("multiplayer.disconnect.invalid_packet"));
-+                            return;
-+                        }
-+                        this.receivedPackets++;
-+                    }
++                if (!this.isConnected() || this.inboundProtocolGen.get() != localGen || this.inboundProtocol != inProto) {
++                    return;
 +                }
++                int currentEpoch = this.bulkPlayEpoch.get();
++                if (isV2) {
++                    if (frameEpoch < currentEpoch || frameEpoch > currentEpoch + 1) {
++                        return;
++                    }
++                    if (frameEpoch == currentEpoch + 1) {
++                        if (this.deferredBulkPackets == null) {
++                            this.deferredBulkPackets = new java.util.ArrayDeque<>();
++                        }
++                        if (this.deferredBulkPackets.size() < MAX_DEFERRED_BULK_PACKETS) {
++                            this.deferredBulkPackets.addLast(new DeferredBulkPacket(frameEpoch, packet));
++                        } else {
++                            LOGGER.debug("Dropping KMC2 future-epoch packet {} (deferred queue full)", packet.getClass().getSimpleName());
++                        }
++                        return;
++                    }
++                } else if (currentEpoch != localEpoch) {
++                    return;
++                }
++                this.dispatchBulkPacket(packet);
 +            };
 +            if (ch.eventLoop().inEventLoop()) {
 +                dispatch.run();
@@ -194,18 +330,79 @@
 +    }
 +
      private void doSendPacket(Packet<?> p_243260_, @Nullable PacketSendListener p_243290_, boolean p_294125_) {
-+        if (p_243290_ == null
-+            && p_243260_ instanceof net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket
-+            && this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel qsc
++        if (this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel qsc
 +            && net.neoforged.neoforge.network.quic.KarmaQuicTransport.MULTI_STREAM) {
-+            ProtocolInfo<?> outProto = this.outboundProtocol;
-+            if (outProto != null && outProto.id() == ConnectionProtocol.PLAY && this.trySendBulkChunkPacket(qsc, outProto, p_243260_, p_294125_)) {
-+                return;
++            if (p_243260_ instanceof net.minecraft.network.protocol.game.ClientboundRespawnPacket) {
++                net.neoforged.neoforge.network.quic.KarmaQuicTransport.flushBulkStream(qsc);
++                this.bulkPlayEpoch.incrementAndGet();
++                this.bulkBatchActive = false;
++            } else if (p_243290_ == null) {
++                ProtocolInfo<?> outProto = this.outboundProtocol;
++                if (outProto != null && outProto.id() == ConnectionProtocol.PLAY) {
++                    boolean isV2 = net.neoforged.neoforge.network.quic.KarmaQuicTransport.isAlpnV2(qsc);
++                    if (p_243260_ instanceof net.minecraft.network.protocol.game.ClientboundChunkBatchStartPacket) {
++                        if (isV2 && this.trySendBulkChunkPacket(qsc, outProto, p_243260_, p_294125_)) {
++                            this.bulkBatchActive = true;
++                            return;
++                        }
++                        this.bulkBatchActive = false;
++                        net.neoforged.neoforge.network.quic.KarmaQuicTransport.flushBulkStream(qsc);
++                    } else if (p_243260_ instanceof net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket) {
++                        if (this.trySendBulkChunkPacket(qsc, outProto, p_243260_, p_294125_)) {
++                            return;
++                        }
++                        if (this.bulkBatchActive) {
++                            this.bulkBatchActive = false;
++                            net.neoforged.neoforge.network.quic.KarmaQuicTransport.flushBulkStream(qsc);
++                        }
++                    } else if (p_243260_ instanceof net.minecraft.network.protocol.game.ClientboundChunkBatchFinishedPacket) {
++                        boolean batchOnBulk = this.bulkBatchActive;
++                        this.bulkBatchActive = false;
++                        if (batchOnBulk && isV2 && this.trySendBulkChunkPacket(qsc, outProto, p_243260_, true)) {
++                            return;
++                        }
++                        net.neoforged.neoforge.network.quic.KarmaQuicTransport.flushBulkStream(qsc);
++                    } else if (p_243260_ instanceof net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket) {
++                        net.neoforged.neoforge.network.quic.KarmaQuicTransport.flushBulkStream(qsc);
++                        if (isV2 && this.trySendBulkChunkPacket(qsc, outProto, p_243260_, p_294125_)) {
++                            return;
++                        }
++                    }
++                }
 +            }
 +        }
          ChannelFuture channelfuture = p_294125_ ? this.channel.writeAndFlush(p_243260_) : this.channel.write(p_243260_);
          if (p_243290_ != null) {
              channelfuture.addListener(p_243167_ -> {
+@@ -372,9 +_,17 @@
+ 
+     private void flush() {
+         if (this.channel.eventLoop().inEventLoop()) {
++            if (this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel qsc) {
++                net.neoforged.neoforge.network.quic.KarmaQuicTransport.flushBulkStream(qsc);
++            }
+             this.channel.flush();
+         } else {
+-            this.channel.eventLoop().execute(() -> this.channel.flush());
++            this.channel.eventLoop().execute(() -> {
++                if (this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel qsc) {
++                    net.neoforged.neoforge.network.quic.KarmaQuicTransport.flushBulkStream(qsc);
++                }
++                this.channel.flush();
++            });
+         }
+     }
+ 
+@@ -400,6 +_,9 @@
+         }
+ 
+         if (this.channel != null) {
++            if (this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel qsc) {
++                net.neoforged.neoforge.network.quic.KarmaQuicTransport.flushBulkStream(qsc);
++            }
+             this.channel.flush();
+         }
+ 
 @@ -427,7 +_,7 @@
          if (this.address == null) {
              return "local";
@@ -255,13 +452,21 @@
      }
  
      private static String outboundHandlerName(boolean p_319809_) {
-@@ -554,6 +_,11 @@
+@@ -552,8 +_,19 @@
+         return connection;
+     }
  
++    public void setQuicAuthBound(boolean bound) {
++        this.quicAuthBound = bound;
++    }
++
      public void setEncryptionKey(Cipher p_129496_, Cipher p_129497_) {
          this.encrypted = true;
 +        if (!net.neoforged.neoforge.network.quic.KarmaQuicTransport.DOUBLE_ENCRYPT
-+            && this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel) {
-+            // QUIC already AEAD-encrypts every byte with TLS 1.3; skip slow AES/CFB8 double-encryption.
++            && this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel qsc
++            && (net.neoforged.neoforge.network.quic.KarmaQuicTransport.isPeerCertPinned(qsc)
++                || (this.quicAuthBound && net.neoforged.neoforge.network.quic.KarmaQuicTransport.isAlpnV2(qsc)))) {
++            // QUIC TLS 1.3 is authenticated via cert pin or karma-mc/2 online-mode SPKI binding; skip redundant AES/CFB8.
 +            return;
 +        }
          this.channel.pipeline().addBefore("splitter", "decrypt", new CipherDecoder(p_129496_));

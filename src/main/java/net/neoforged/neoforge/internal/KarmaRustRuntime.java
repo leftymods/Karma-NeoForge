@@ -46,13 +46,27 @@ public final class KarmaRustRuntime {
             Path nativeDir = gameDir.resolve("karma-native");
             Files.createDirectories(nativeDir);
             Path dll = nativeDir.resolve("karma_rt_rust.dll");
+            Path marker = nativeDir.resolve("karma_rt_rust.dll.sha256");
             Path tmp = Files.createTempFile(nativeDir, "karma-rt-", ".tmp");
             try {
-                Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
-                boolean needsReplace = !Files.isRegularFile(dll) || !sha256Equal(dll, tmp);
-                if (needsReplace) {
+                String expectedStamp = copyAndDigest(in, tmp);
+                boolean upToDate = false;
+                if (Files.isRegularFile(dll)) {
+                    String expectedSize = expectedStamp.substring(expectedStamp.indexOf(':') + 1);
+                    if (Long.toString(Files.size(dll)).equals(expectedSize)) {
+                        String cachedStamp = readMarker(marker);
+                        if (expectedStamp.equals(cachedStamp)) {
+                            upToDate = true;
+                        } else if (expectedStamp.equals(digestFile(dll))) {
+                            writeMarker(marker, expectedStamp);
+                            upToDate = true;
+                        }
+                    }
+                }
+                if (!upToDate) {
                     try {
                         Files.move(tmp, dll, StandardCopyOption.REPLACE_EXISTING);
+                        writeMarker(marker, expectedStamp);
                     } catch (java.nio.file.AccessDeniedException moveEx) {
                         if (!Files.isRegularFile(dll)) throw moveEx;
                         LOGGER.warn("karma_rt_rust.dll is locked by another process; reusing existing file");
@@ -96,7 +110,6 @@ public final class KarmaRustRuntime {
     private static native void nativeSortLongs(long[] data, int count);
     private static native void nativeSortInts(int[] data, int count);
     private static native int nativeBatchDistanceSq(double[] coords, double[] out, int count, double ox, double oy, double oz);
-    private static native boolean nativeSetEnv(String key, String value);
 
     // Zero-GetPrimitiveArrayCritical address-based native entrypoints (v0.4.0)
     private static native boolean nativeMipmapHasTransparentAddr(long srcAddr, int width, int height);
@@ -330,37 +343,56 @@ public final class KarmaRustRuntime {
         return n;
     }
 
-    /** Sets a process environment variable via Rust/Win32 when loaded (used by KarmaVulkanBackend). */
-    public static boolean setEnvIfLoaded(String key, String value) {
-        if (!loaded || key == null || value == null) return false;
+    private static String copyAndDigest(InputStream in, Path dst) throws IOException {
         try {
-            return nativeSetEnv(key, value);
-        } catch (UnsatisfiedLinkError e) {
-            return false;
-        }
-    }
-
-    private static boolean sha256Equal(Path a, Path b) {
-        try {
-            if (Files.size(a) != Files.size(b)) return false;
-            java.security.MessageDigest mdA = java.security.MessageDigest.getInstance("SHA-256");
-            java.security.MessageDigest mdB = java.security.MessageDigest.getInstance("SHA-256");
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
             byte[] buf = new byte[8192];
-            updateDigest(a, mdA, buf);
-            updateDigest(b, mdB, buf);
-            return java.util.Arrays.equals(mdA.digest(), mdB.digest());
-        } catch (Exception e) {
-            return false;
+            long total = 0L;
+            try (java.io.OutputStream out = Files.newOutputStream(dst)) {
+                int read;
+                while ((read = in.read(buf)) != -1) {
+                    md.update(buf, 0, read);
+                    out.write(buf, 0, read);
+                    total += read;
+                }
+            }
+            return java.util.HexFormat.of().formatHex(md.digest()) + ":" + total;
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IOException("SHA-256 unavailable", e);
         }
     }
 
-    private static void updateDigest(Path path, java.security.MessageDigest md, byte[] buf) throws IOException {
-        try (InputStream in = Files.newInputStream(path)) {
-            int read;
-            while ((read = in.read(buf)) != -1) {
-                md.update(buf, 0, read);
+    private static String digestFile(Path path) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[8192];
+            long total = 0L;
+            try (InputStream in = Files.newInputStream(path)) {
+                int read;
+                while ((read = in.read(buf)) != -1) {
+                    md.update(buf, 0, read);
+                    total += read;
+                }
             }
+            return java.util.HexFormat.of().formatHex(md.digest()) + ":" + total;
+        } catch (Exception e) {
+            return "";
         }
+    }
+
+    private static String readMarker(Path marker) {
+        try {
+            if (Files.isRegularFile(marker)) {
+                return Files.readString(marker, java.nio.charset.StandardCharsets.UTF_8).trim();
+            }
+        } catch (IOException ignored) {}
+        return "";
+    }
+
+    private static void writeMarker(Path marker, String stamp) {
+        try {
+            Files.writeString(marker, stamp + "\n", java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException ignored) {}
     }
 
     private static boolean runSelfCheck() {

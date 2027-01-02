@@ -6,6 +6,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,6 +25,7 @@ public final class KarmaMemoryOptimizer {
     private static final AtomicLong DEDUP_HITS = new AtomicLong();
     private static final AtomicLong SHAPE_HITS = new AtomicLong();
     private static final AtomicLong SAVED_BYTES = new AtomicLong();
+    private static final ThreadLocal<VertexKey> LOOKUP_KEY = ThreadLocal.withInitial(() -> new VertexKey(null, 0));
 
     private static final class CacheBucket<K, V> {
         final ConcurrentHashMap<K, V> map;
@@ -48,8 +50,15 @@ public final class KarmaMemoryOptimizer {
         if (bucket.size.get() >= MAX_CACHE_ENTRIES) {
             return data;
         }
-        VertexKey lookupKey = new VertexKey(data);
-        int[] existing = bucket.map.get(lookupKey);
+        VertexKey lookupKey = LOOKUP_KEY.get();
+        int hash = Arrays.hashCode(data);
+        lookupKey.reset(data, hash);
+        int[] existing;
+        try {
+            existing = bucket.map.get(lookupKey);
+        } finally {
+            lookupKey.clear();
+        }
         if (existing != null) {
             DEDUP_HITS.incrementAndGet();
             SAVED_BYTES.addAndGet((long) data.length * 4L + 16L);
@@ -60,7 +69,7 @@ public final class KarmaMemoryOptimizer {
             return data;
         }
         // Only clone on insert so cache hits avoid allocating a copy of every quad vertex array.
-        VertexKey storedKey = new VertexKey(data.clone(), lookupKey.hash);
+        VertexKey storedKey = new VertexKey(data.clone(), hash);
         int[] raced = bucket.map.putIfAbsent(storedKey, storedKey.data);
         if (raced != null) {
             bucket.size.decrementAndGet();
@@ -76,7 +85,7 @@ public final class KarmaMemoryOptimizer {
      * using exact AABB-list equality when ferriteModeEnabled=true.
      */
     public static VoxelShape dedupShape(VoxelShape shape) {
-        if (shape == null || shape.isEmpty() || !KarmaBetaConfig.isFerriteModeEnabled()) {
+        if (shape == null || shape.isEmpty() || shape == Shapes.block() || !KarmaBetaConfig.isFerriteModeEnabled()) {
             return shape;
         }
         CacheBucket<List<AABB>, VoxelShape> bucket = SHAPE_BUCKET;
@@ -113,7 +122,6 @@ public final class KarmaMemoryOptimizer {
             VERTEX_BUCKET = new CacheBucket<>(16_384);
             LOGGER.info("KarmaMemoryOptimizer: dropped {} cached vertex keys ({})", entries, statusSummary());
         }
-        clearShapeCache();
     }
 
     /** Clears the VoxelShape deduplication cache explicitly (not called during model reload). */
@@ -144,16 +152,22 @@ public final class KarmaMemoryOptimizer {
     }
 
     private static final class VertexKey {
-        final int[] data;
-        final int hash;
-
-        VertexKey(int[] data) {
-            this(data, Arrays.hashCode(data));
-        }
+        int[] data;
+        int hash;
 
         VertexKey(int[] data, int hash) {
             this.data = data;
             this.hash = hash;
+        }
+
+        void reset(int[] data, int hash) {
+            this.data = data;
+            this.hash = hash;
+        }
+
+        void clear() {
+            this.data = null;
+            this.hash = 0;
         }
 
         @Override

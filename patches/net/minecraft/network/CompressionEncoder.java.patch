@@ -1,6 +1,6 @@
 --- a/net/minecraft/network/CompressionEncoder.java
 +++ b/net/minecraft/network/CompressionEncoder.java
-@@ -3,40 +_,118 @@
+@@ -3,40 +_,122 @@
  import io.netty.buffer.ByteBuf;
  import io.netty.channel.ChannelHandlerContext;
  import io.netty.handler.codec.MessageToByteEncoder;
@@ -11,13 +11,14 @@
  
  public class CompressionEncoder extends MessageToByteEncoder<ByteBuf> {
 -    private final byte[] encodeBuf = new byte[8192];
+-    private final Deflater deflater;
 +    private static final String COMPRESSION_MODE = System.getProperty("karma.compression", "lz4");
 +    private static final LZ4Compressor LZ4_COMPRESSOR = "zlib".equalsIgnoreCase(COMPRESSION_MODE) ? null : LZ4Factory.fastestInstance().fastCompressor();
 +    private static final boolean DISABLE_PACKET_DEBUG = Boolean.parseBoolean(System.getProperty("neoforge.disablePacketCompressionDebug", "false"));
 +    private static final org.apache.logging.log4j.Logger LOGGER = org.apache.logging.log4j.LogManager.getLogger();
 +
-+    private final byte[] encodeBuf;
-     private final Deflater deflater;
++    private byte[] encodeBuf;
++    private Deflater deflater;
      private int threshold;
  
 +    private boolean useLz4(ChannelHandlerContext ctx) {
@@ -26,16 +27,16 @@
 +        return ctx.channel() instanceof io.netty.incubator.codec.quic.QuicStreamChannel;
 +    }
 +
-     public CompressionEncoder(int p_129448_) {
-         this.threshold = p_129448_;
--        this.deflater = new Deflater();
-+        if ("lz4".equalsIgnoreCase(COMPRESSION_MODE)) {
-+            this.encodeBuf = null;
-+            this.deflater = null;
-+        } else {
++    private void ensureDeflater() {
++        if (this.deflater == null) {
 +            this.encodeBuf = new byte[8192];
 +            this.deflater = new Deflater(Deflater.BEST_SPEED);
 +        }
++    }
++
+     public CompressionEncoder(int p_129448_) {
+         this.threshold = p_129448_;
+-        this.deflater = new Deflater();
      }
  
 +    @Override
@@ -53,19 +54,6 @@
 -            if (i < this.threshold) {
 -                VarInt.write(p_129454_, 0);
 -                p_129454_.writeBytes(p_129453_);
--            } else {
--                byte[] abyte = new byte[i];
--                p_129453_.readBytes(abyte);
--                VarInt.write(p_129454_, abyte.length);
--                this.deflater.setInput(abyte, 0, i);
--                this.deflater.finish();
--
--                while (!this.deflater.finished()) {
--                    int j = this.deflater.deflate(this.encodeBuf);
--                    p_129454_.writeBytes(this.encodeBuf, 0, j);
--                }
--
--                this.deflater.reset();
 +        }
 +        if (i < this.threshold) {
 +            VarInt.write(p_129454_, 0);
@@ -106,35 +94,49 @@
 +                if (scratch != null) {
 +                    scratch.release();
 +                }
-             }
++            }
 +            return;
 +        }
 +
++        this.ensureDeflater();
 +        VarInt.write(p_129454_, i);
++        try {
++            if (p_129453_.nioBufferCount() == 1) {
++                ByteBuffer inBuf = p_129453_.nioBuffer();
++                this.deflater.setInput(inBuf);
++                p_129453_.skipBytes(i);
+             } else {
+                 byte[] abyte = new byte[i];
+                 p_129453_.readBytes(abyte);
+-                VarInt.write(p_129454_, abyte.length);
+                 this.deflater.setInput(abyte, 0, i);
+-                this.deflater.finish();
+-
+-                while (!this.deflater.finished()) {
+-                    int j = this.deflater.deflate(this.encodeBuf);
+-                    p_129454_.writeBytes(this.encodeBuf, 0, j);
+-                }
+-
+-                this.deflater.reset();
+-            }
++            }
++            this.deflater.finish();
 +
-+        if (p_129453_.nioBufferCount() == 1) {
-+            ByteBuffer inBuf = p_129453_.nioBuffer();
-+            this.deflater.setInput(inBuf);
-+            p_129453_.skipBytes(i);
-+        } else {
-+            byte[] abyte = new byte[i];
-+            p_129453_.readBytes(abyte);
-+            this.deflater.setInput(abyte, 0, i);
++            while (!this.deflater.finished()) {
++                int j = this.deflater.deflate(this.encodeBuf);
++                p_129454_.writeBytes(this.encodeBuf, 0, j);
++            }
++        } finally {
++            this.deflater.reset();
 +        }
-+        this.deflater.finish();
-+
-+        while (!this.deflater.finished()) {
-+            int j = this.deflater.deflate(this.encodeBuf);
-+            p_129454_.writeBytes(this.encodeBuf, 0, j);
-+        }
-+
-+        this.deflater.reset();
 +    }
 +
 +    @Override
 +    public void handlerRemoved(ChannelHandlerContext ctx) {
 +        if (this.deflater != null) {
 +            this.deflater.end();
++            this.deflater = null;
++            this.encodeBuf = null;
          }
      }
  
