@@ -20,7 +20,7 @@
          if (monitor != null) {
              VideoMode videomode = monitor.getPreferredVidMode(this.fullscreen ? this.preferredFullscreenVideoMode : Optional.empty());
              this.windowedX = this.x = monitor.getX() + videomode.getWidth() / 2 - this.width / 2;
-@@ -98,9 +_,11 @@
+@@ -98,6 +_,7 @@
              this.windowedX = this.x = aint1[0];
              this.windowedY = this.y = aint[0];
          }
@@ -28,10 +28,6 @@
  
          GLFW.glfwMakeContextCurrent(this.window);
          GL.createCapabilities();
-+        net.neoforged.neoforge.client.render.KarmaTerrainBackend.init();
-         int i = RenderSystem.maxSupportedTextureSize();
-         GLFW.glfwSetWindowSizeLimits(this.window, -1, -1, i, i);
-         this.setMode();
 @@ -202,8 +_,10 @@
      }
  
@@ -44,15 +40,6 @@
          LOGGER.error("########## GL ERROR ##########");
          LOGGER.error("@ {}", this.errorSection);
          LOGGER.error("{}: {}", p_85383_, s);
-@@ -225,6 +_,8 @@
-     @Override
-     public void close() {
-         RenderSystem.assertOnRenderThread();
-+        net.neoforged.neoforge.client.render.KarmaRegionArena.dispose();
-+        net.neoforged.neoforge.client.render.KarmaTerrainBackend.dispose();
-         Callbacks.glfwFreeCallbacks(this.window);
-         this.defaultErrorCallback.close();
-         GLFW.glfwDestroyWindow(this.window);
 @@ -240,10 +_,11 @@
          if (p_85416_ == this.window) {
              int i = this.getWidth();

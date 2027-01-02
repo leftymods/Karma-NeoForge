@@ -14,7 +14,6 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
     private boolean beta;
     private boolean customJava;
     private boolean ferrite;
-    private boolean nvidium;
     private String cachedStatusLine1 = "";
     private String cachedStatusLine2 = "";
     private boolean noticeResetConfirmed = false;
@@ -26,13 +25,12 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
         this.beta = KarmaBetaConfig.isBetaEnabled();
         this.customJava = KarmaBetaConfig.isCustomJavaEnabled();
         this.ferrite = KarmaBetaConfig.isFerriteModeEnabled();
-        this.nvidium = KarmaBetaConfig.isNvidiumEnabled();
     }
 
     @Override
     protected void init() {
         int cx = this.width / 2;
-        int top = Math.max(8, (this.height - 182) / 2);
+        int top = Math.max(8, (this.height - 160) / 2);
         int y0 = top + 40;
         int step = 22;
 
@@ -63,16 +61,6 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
                         })
                 .bounds(cx - 140, y0 + step * 2, 280, 20).build());
 
-        String tierLabel = net.neoforged.neoforge.client.render.KarmaRenderCapabilities.activeTier().name().replace("TIER_", "T");
-        addRenderableWidget(Button.builder(
-                        Component.literal("Nvidium-стиль (авто-tier): " + (nvidium ? "§aВКЛ" : "§cВЫКЛ") + " §7[" + tierLabel + "]"),
-                        b -> {
-                            nvidium = !nvidium;
-                            KarmaBetaConfig.setNvidiumEnabled(nvidium);
-                            rebuildWidgets();
-                        })
-                .bounds(cx - 140, y0 + step * 3, 280, 20).build());
-
         addRenderableWidget(Button.builder(
                         Component.literal(noticeResetConfirmed ? "§aПредупреждение снова будет показано" : "Снова показывать предупреждение при запуске"),
                         b -> {
@@ -80,25 +68,24 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
                             noticeResetConfirmed = true;
                             rebuildWidgets();
                         })
-                .bounds(cx - 140, y0 + step * 4, 280, 20).build());
+                .bounds(cx - 140, y0 + step * 3, 280, 20).build());
 
         addRenderableWidget(Button.builder(Component.literal("Готово"), b -> onClose())
-                .bounds(cx - 100, y0 + step * 5 + 4, 200, 20).build());
+                .bounds(cx - 100, y0 + step * 4 + 4, 200, 20).build());
     }
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
         int cx = this.width / 2;
-        int top = Math.max(8, (this.height - 182) / 2);
+        int top = Math.max(8, (this.height - 160) / 2);
         g.drawCenteredString(this.font, this.title, cx, top, 0xFFFFFF);
 
         long now = System.currentTimeMillis();
         if (now - lastStatusUpdateMs > 500L) {
             lastStatusUpdateMs = now;
-            String terrain = net.neoforged.neoforge.client.render.KarmaRenderCapabilities.statusLabel();
             String rust = net.neoforged.neoforge.internal.KarmaRustRuntime.isLoaded() ? "§aRust" : "§7Java";
-            cachedStatusLine1 = "§fOpenGL §7| " + terrain + " | " + rust;
+            cachedStatusLine1 = "§fOpenGL §7| " + rust;
             cachedStatusLine2 = "§7" + net.neoforged.neoforge.internal.KarmaMemoryOptimizer.statusSummary();
         }
         g.drawCenteredString(this.font, cachedStatusLine1, cx, top + 14, 0xCCCCCC);

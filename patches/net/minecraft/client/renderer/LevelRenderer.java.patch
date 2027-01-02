@@ -29,12 +29,7 @@
          float f = this.minecraft.level.getRainLevel(1.0F) / (Minecraft.useFancyGraphics() ? 1.0F : 2.0F);
          if (!(f <= 0.0F)) {
              RandomSource randomsource = RandomSource.create((long)this.ticks * 312987231L);
-@@ -683,10 +_,14 @@
-                 this.sectionRenderDispatcher.dispose();
-             }
- 
-+            net.neoforged.neoforge.client.render.KarmaRegionArena.clear();
-             this.sectionRenderDispatcher = null;
+@@ -687,6 +_,9 @@
              this.globalBlockEntities.clear();
              this.sectionOcclusionGraph.waitAndReset(null);
              this.visibleSections.clear();
@@ -44,15 +39,6 @@
          }
      }
  
-@@ -699,6 +_,8 @@
-     }
- 
-     public void allChanged() {
-+        net.neoforged.neoforge.client.render.KarmaRenderCapabilities.recheckConflictingMods();
-+        net.neoforged.neoforge.client.render.KarmaRegionArena.clear();
-         if (this.level != null) {
-             this.graphicsChanged();
-             this.level.clearTintCaches();
 @@ -942,9 +_,11 @@
          RenderSystem.clear(16640, Minecraft.ON_OSX);
          float f1 = p_109605_.getRenderDistance();
@@ -218,51 +204,7 @@
              this.renderWorldBorder(p_109604_);
              RenderSystem.depthMask(true);
          }
-@@ -1266,19 +_,27 @@
-         shaderinstance.setDefaultUniforms(VertexFormat.Mode.QUADS, p_294782_, p_324517_, this.minecraft.getWindow());
-         shaderinstance.apply();
-         Uniform uniform = shaderinstance.CHUNK_OFFSET;
--
--        while (flag1 ? objectlistiterator.hasNext() : objectlistiterator.hasPrevious()) {
-+        int uniformLoc = uniform != null ? uniform.getLocation() : -1;
-+        boolean karmaDirectUniform = uniformLoc >= 0 && net.neoforged.neoforge.client.render.KarmaTerrainBackend.isActive();
-+
-+        boolean karmaArenaRendered = net.neoforged.neoforge.client.render.KarmaRegionArena.renderLayer(
-+                p_294513_, this.visibleSections, p_295577_, p_294761_, p_294297_, uniformLoc, uniform);
-+
-+        while (!karmaArenaRendered && (flag1 ? objectlistiterator.hasNext() : objectlistiterator.hasPrevious())) {
-             SectionRenderDispatcher.RenderSection sectionrenderdispatcher$rendersection1 = flag1 ? objectlistiterator.next() : objectlistiterator.previous();
-             if (!sectionrenderdispatcher$rendersection1.getCompiled().isEmpty(p_294513_)) {
-                 VertexBuffer vertexbuffer = sectionrenderdispatcher$rendersection1.getBuffer(p_294513_);
-                 BlockPos blockpos = sectionrenderdispatcher$rendersection1.getOrigin();
-                 if (uniform != null) {
--                    uniform.set(
--                        (float)((double)blockpos.getX() - p_295577_),
--                        (float)((double)blockpos.getY() - p_294761_),
--                        (float)((double)blockpos.getZ() - p_294297_)
--                    );
--                    uniform.upload();
-+                    float ox = (float)((double)blockpos.getX() - p_295577_);
-+                    float oy = (float)((double)blockpos.getY() - p_294761_);
-+                    float oz = (float)((double)blockpos.getZ() - p_294297_);
-+                    if (karmaDirectUniform) {
-+                        org.lwjgl.opengl.GL20.glUniform3f(uniformLoc, ox, oy, oz);
-+                    } else {
-+                        uniform.set(ox, oy, oz);
-+                        uniform.upload();
-+                    }
-                 }
- 
-                 vertexbuffer.bind();
-@@ -1288,11 +_,15 @@
- 
-         if (uniform != null) {
-             uniform.set(0.0F, 0.0F, 0.0F);
-+            if (karmaDirectUniform) {
-+                org.lwjgl.opengl.GL20.glUniform3f(uniformLoc, 0.0F, 0.0F, 0.0F);
-+            }
-         }
- 
+@@ -1293,6 +_,7 @@
          shaderinstance.clear();
          VertexBuffer.unbind();
          this.minecraft.getProfiler().pop();
