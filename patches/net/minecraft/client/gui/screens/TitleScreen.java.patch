@@ -1,12 +1,15 @@
 --- a/net/minecraft/client/gui/screens/TitleScreen.java
 +++ b/net/minecraft/client/gui/screens/TitleScreen.java
-@@ -60,6 +_,9 @@
+@@ -60,6 +_,12 @@
      private boolean fading;
      private long fadeInStart;
      private final LogoRenderer logoRenderer;
 +    private static String promptedKarmaVersion;
 +    private static boolean promptedKarmaBetaNotice;
 +    private net.neoforged.neoforge.client.KarmaUpdateChecker.Result karmaUpdateShown;
++    @Nullable
++    private Button karmaUpdateButton;
++    private boolean karmaOverlapsResolved;
  
      public TitleScreen() {
          this(false);
@@ -34,7 +37,7 @@
      }
  
      public static CompletableFuture<Void> preloadResources(TextureManager p_96755_, Executor p_96756_) {
-@@ -114,11 +_,72 @@
+@@ -114,11 +_,74 @@
          int i = this.font.width(COPYRIGHT_TEXT);
          int j = this.width - i - 2;
          int k = 24;
@@ -103,11 +106,24 @@
 +                    .tooltip(Tooltip.create(Component.literal(karmaTooltip)))
 +                    .build();
 +            karmaButton.active = karmaActive;
++            this.karmaUpdateButton = karmaButton;
++            this.karmaOverlapsResolved = false;
 +            this.addRenderableWidget(karmaButton);
 +            l += 24; // Keep exact 24px monolithic row spacing below Mods + Update row
          }
  
          SpriteIconButton spriteiconbutton = this.addRenderableWidget(
+@@ -261,6 +_,10 @@
+ 
+     @Override
+     public void render(GuiGraphics p_282860_, int p_281753_, int p_283539_, float p_282628_) {
++        if (!this.karmaOverlapsResolved && this.karmaUpdateButton != null) {
++            this.karmaOverlapsResolved = true;
++            this.resolveKarmaButtonOverlaps();
++        }
+         if (this.fadeInStart == 0L && this.fading) {
+             this.fadeInStart = Util.getMillis();
+         }
 @@ -285,6 +_,7 @@
          if ((i & -67108864) != 0) {
              super.render(p_282860_, p_281753_, p_283539_, p_282628_);
@@ -116,7 +132,7 @@
              if (this.splash != null && !this.minecraft.options.hideSplashTexts().get()) {
                  this.splash.render(p_282860_, this.width, this.font, i);
              }
-@@ -300,7 +_,13 @@
+@@ -300,10 +_,56 @@
                  s = s + I18n.get("menu.modded");
              }
  
@@ -131,3 +147,46 @@
              if (this.realmsNotificationsEnabled() && f >= 1.0F) {
                  RenderSystem.enableDepthTest();
                  this.realmsNotificationsScreen.render(p_282860_, p_281753_, p_283539_, p_282628_);
++            }
++        }
++    }
++
++    private void resolveKarmaButtonOverlaps() {
++        Button kb = this.karmaUpdateButton;
++        if (kb == null) {
++            return;
++        }
++        int kLeft = kb.getX();
++        int kTop = kb.getY();
++        int kRight = kLeft + kb.getWidth();
++        int kBottom = kTop + kb.getHeight();
++        for (GuiEventListener child : this.children()) {
++            if (!(child instanceof AbstractWidget w) || w == kb || !w.visible) {
++                continue;
++            }
++            int wLeft = w.getX();
++            int wTop = w.getY();
++            int wRight = wLeft + w.getWidth();
++            int wBottom = wTop + w.getHeight();
++            if (wLeft < kRight && wRight > kLeft && wTop < kBottom && wBottom > kTop) {
++                int targetX = kRight + 4;
++                boolean moved;
++                do {
++                    moved = false;
++                    for (GuiEventListener other : this.children()) {
++                        if (!(other instanceof AbstractWidget ow) || ow == w || ow == kb || !ow.visible) {
++                            continue;
++                        }
++                        if (targetX < ow.getX() + ow.getWidth()
++                                && targetX + w.getWidth() > ow.getX()
++                                && wTop < ow.getY() + ow.getHeight()
++                                && wBottom > ow.getY()) {
++                            targetX = ow.getX() + ow.getWidth() + 4;
++                            moved = true;
++                        }
++                    }
++                } while (moved && targetX + w.getWidth() < this.width);
++                w.setX(targetX);
+             }
+         }
+     }

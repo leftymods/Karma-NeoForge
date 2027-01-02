@@ -232,7 +232,7 @@ public final class KarmaProceduralFox {
         "  oColor = c;\n" +
         "}\n";
 
-    private static final int FBO_SIZE = 256;
+    private static final int FBO_SIZE = Math.max(32, Math.min(512, Integer.getInteger("karma.fox.res", 128)));
     private int fbo, fboTex, fboDepth, zTex;
     private int quadProg, quadVao, quadVbo, uRect, uQuadTex, uQuadAlpha;
 
@@ -528,7 +528,7 @@ public final class KarmaProceduralFox {
         float fh = Math.max(1f, prevVp[3]);
         // Larger transparent quad compensates for wider ortho bounds so the fox stays big with zero clipping
         float box = Math.max(150f, Math.min(320f, fh * 0.53f));
-        float padX = -14f;
+        float padX = -24f;
         float padY = -45f; // lowers the fox down right above 1.21.1-21.1.326
         // EarlyFramebuffer is presented with Y flipped relative to bottom-left NDC, so place at top-right of FBO (= bottom-right on screen).
         float x1 = 1f - 2f * (padX / fw);
