@@ -9,10 +9,22 @@
          return this.cubeInFrustum(p_113030_.minX, p_113030_.minY, p_113030_.minZ, p_113030_.maxX, p_113030_.maxY, p_113030_.maxZ);
      }
  
-@@ -81,5 +_,30 @@
+@@ -81,5 +_,42 @@
          float f4 = (float)(p_113011_ - this.camY);
          float f5 = (float)(p_113012_ - this.camZ);
          return this.intersection.testAab(f, f1, f2, f3, f4, f5);
++    }
++
++    public double getCamX() {
++        return this.camX;
++    }
++
++    public double getCamY() {
++        return this.camY;
++    }
++
++    public double getCamZ() {
++        return this.camZ;
 +    }
 +
 +    /** Extracts the 6 Gribb-Hartmann frustum planes (nx, ny, nz, d) into {@code out24}. */

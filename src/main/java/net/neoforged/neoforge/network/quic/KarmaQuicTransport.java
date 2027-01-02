@@ -79,6 +79,8 @@ public final class KarmaQuicTransport {
     private static final AttributeKey<java.util.concurrent.atomic.AtomicReference<QuicStreamChannel>> BULK_STREAM_REF =
         AttributeKey.valueOf("karma.quic.bulkStreamRef");
     private static final AttributeKey<AtomicBoolean> BULK_OPENING_ATTR = AttributeKey.valueOf("karma.quic.bulkOpening");
+    private static final AttributeKey<java.util.concurrent.atomic.AtomicInteger> BULK_GEN_ATTR =
+        AttributeKey.valueOf("karma.quic.bulkGen");
     private static final int READ_TIMEOUT_SEC = Integer.parseInt(System.getProperty("neoforge.readTimeout", "120"));
     private static final long IDLE_TIMEOUT_MS = Math.max(10_000L, READ_TIMEOUT_SEC * 1000L);
     private static final int QUIC_CONNECT_TIMEOUT_MS = Integer.getInteger("karma.quic.connectTimeoutMs", 10_000);
@@ -166,11 +168,120 @@ public final class KarmaQuicTransport {
         if (mainStream == null || mainStream.parent() == null) {
             return;
         }
-        java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> ref = mainStream.parent().attr(BULK_STREAM_REF).get();
+        QuicChannel parent = mainStream.parent();
+        getOrInitBulkGen(parent).incrementAndGet();
+        java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> ref = parent.attr(BULK_STREAM_REF).get();
         if (ref != null) {
             QuicStreamChannel existing = ref.getAndSet(null);
             if (existing != null) {
                 existing.close();
+            }
+        }
+    }
+
+    /**
+     * Checks whether the KMC2 bulk stream is open and writable right now without encoding
+     * a packet twice; kicks off async stream creation when needed.
+     */
+    public static boolean canSendBulkFrame(QuicStreamChannel mainStream) {
+        if (!MULTI_STREAM || mainStream == null || !mainStream.isActive()) {
+            return false;
+        }
+        QuicChannel parent = mainStream.parent();
+        if (parent == null || !parent.isActive()) {
+            return false;
+        }
+        java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> ref = getOrInitBulkRef(parent);
+        QuicStreamChannel bulk = ref.get();
+        if (bulk == null || !bulk.isActive()) {
+            ensureBulkStreamOpening(parent, ref);
+            return false;
+        }
+        return bulk.isWritable();
+    }
+
+    private static java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> getOrInitBulkRef(QuicChannel parent) {
+        java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> ref = parent.attr(BULK_STREAM_REF).get();
+        if (ref == null) {
+            ref = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> existing = parent.attr(BULK_STREAM_REF).setIfAbsent(ref);
+            if (existing != null) {
+                ref = existing;
+            }
+        }
+        return ref;
+    }
+
+    private static java.util.concurrent.atomic.AtomicInteger getOrInitBulkGen(QuicChannel parent) {
+        java.util.concurrent.atomic.AtomicInteger gen = parent.attr(BULK_GEN_ATTR).get();
+        if (gen == null) {
+            gen = new java.util.concurrent.atomic.AtomicInteger();
+            java.util.concurrent.atomic.AtomicInteger existing = parent.attr(BULK_GEN_ATTR).setIfAbsent(gen);
+            if (existing != null) {
+                gen = existing;
+            }
+        }
+        return gen;
+    }
+
+    private static void ensureBulkStreamOpening(QuicChannel parent, java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> ref) {
+        AtomicBoolean opening = parent.attr(BULK_OPENING_ATTR).get();
+        if (opening == null) {
+            opening = new AtomicBoolean(false);
+            AtomicBoolean existingFlag = parent.attr(BULK_OPENING_ATTR).setIfAbsent(opening);
+            if (existingFlag != null) {
+                opening = existingFlag;
+            }
+        }
+        if (opening.compareAndSet(false, true)) {
+            final java.util.concurrent.atomic.AtomicInteger genCounter = getOrInitBulkGen(parent);
+            final int expectedGen = genCounter.get();
+            final AtomicBoolean openingFlag = opening;
+            try {
+                parent.createStream(QuicStreamType.UNIDIRECTIONAL, new ChannelInitializer<QuicStreamChannel>() {
+                    @Override
+                    protected void initChannel(QuicStreamChannel ch) {
+                        ch.config().setWriteBufferWaterMark(WATER_MARK);
+                    }
+                }).addListener(sf -> {
+                    if (!sf.isSuccess()) {
+                        openingFlag.set(false);
+                        return;
+                    }
+                    QuicStreamChannel created = (QuicStreamChannel) sf.getNow();
+                    created.closeFuture().addListener(cf -> ref.compareAndSet(created, null));
+                    if (genCounter.get() != expectedGen || !parent.isActive()) {
+                        openingFlag.set(false);
+                        created.close();
+                        return;
+                    }
+                    try {
+                        created.writeAndFlush(Unpooled.copyInt(BULK_STREAM_MAGIC)).addListener(wf -> {
+                            try {
+                                if (wf.isSuccess() && created.isActive() && parent.isActive() && genCounter.get() == expectedGen) {
+                                    ref.set(created);
+                                    if (genCounter.get() != expectedGen || !created.isActive() || !parent.isActive()) {
+                                        if (ref.compareAndSet(created, null)) {
+                                            created.close();
+                                        }
+                                    } else {
+                                        LOGGER.debug("Opened KarmaNeoForge KMC2 bulk QUIC stream {} for {}", created.streamId(), parent.remoteSocketAddress());
+                                    }
+                                } else {
+                                    ref.compareAndSet(created, null);
+                                    created.close();
+                                }
+                            } finally {
+                                openingFlag.set(false);
+                            }
+                        });
+                    } catch (Throwable t) {
+                        openingFlag.set(false);
+                        created.close();
+                    }
+                });
+            } catch (Throwable t) {
+                openingFlag.set(false);
             }
         }
     }
@@ -195,52 +306,10 @@ public final class KarmaQuicTransport {
             return false;
         }
 
-        java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> ref = parent.attr(BULK_STREAM_REF).get();
-        if (ref == null) {
-            ref = new java.util.concurrent.atomic.AtomicReference<>();
-            java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> existing = parent.attr(BULK_STREAM_REF).setIfAbsent(ref);
-            if (existing != null) {
-                ref = existing;
-            }
-        }
+        java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> ref = getOrInitBulkRef(parent);
         QuicStreamChannel bulk = ref.get();
         if (bulk == null || !bulk.isActive()) {
-            AtomicBoolean opening = parent.attr(BULK_OPENING_ATTR).get();
-            if (opening == null) {
-                opening = new AtomicBoolean(false);
-                AtomicBoolean existingFlag = parent.attr(BULK_OPENING_ATTR).setIfAbsent(opening);
-                if (existingFlag != null) {
-                    opening = existingFlag;
-                }
-            }
-            if (opening.compareAndSet(false, true)) {
-                final java.util.concurrent.atomic.AtomicReference<QuicStreamChannel> targetRef = ref;
-                final AtomicBoolean openingFlag = opening;
-                parent.createStream(QuicStreamType.UNIDIRECTIONAL, new ChannelInitializer<QuicStreamChannel>() {
-                    @Override
-                    protected void initChannel(QuicStreamChannel ch) {
-                        ch.config().setWriteBufferWaterMark(WATER_MARK);
-                    }
-                }).addListener(sf -> {
-                    if (sf.isSuccess()) {
-                        QuicStreamChannel created = (QuicStreamChannel) sf.getNow();
-                        created.writeAndFlush(Unpooled.copyInt(BULK_STREAM_MAGIC)).addListener(wf -> {
-                            if (wf.isSuccess() && created.isActive()) {
-                                targetRef.set(created);
-                                openingFlag.set(false);
-                                LOGGER.debug("Opened KarmaNeoForge KMC2 bulk QUIC stream {} for {}", created.streamId(), parent.remoteSocketAddress());
-                            } else {
-                                targetRef.compareAndSet(created, null);
-                                created.close();
-                                openingFlag.set(false);
-                            }
-                        });
-                        created.closeFuture().addListener(cf -> targetRef.compareAndSet(created, null));
-                    } else {
-                        openingFlag.set(false);
-                    }
-                });
-            }
+            ensureBulkStreamOpening(parent, ref);
             return false;
         }
 
@@ -277,7 +346,7 @@ public final class KarmaQuicTransport {
                 int compressedLen = dst.position() - dstStart;
                 if (compressedLen >= uncompressedLen) {
                     // Incompressible payload: store raw if it fits within frame limit.
-                    if (4 + uncompressedLen > BULK_MAX_FRAME_SIZE) {
+                    if (8 + uncompressedLen > BULK_MAX_FRAME_SIZE) {
                         frame.release();
                         frame = null;
                         return false;
@@ -286,7 +355,7 @@ public final class KarmaQuicTransport {
                     frame.writeInt(4 + uncompressedLen);
                     frame.writeInt(0);
                     frame.writeBytes(rawPayload, rawPayload.readerIndex(), uncompressedLen);
-                } else if (4 + compressedLen > BULK_MAX_FRAME_SIZE) {
+                } else if (8 + compressedLen > BULK_MAX_FRAME_SIZE) {
                     frame.release();
                     frame = null;
                     return false;

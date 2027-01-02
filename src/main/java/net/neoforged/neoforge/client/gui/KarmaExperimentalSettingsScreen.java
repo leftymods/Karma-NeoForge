@@ -11,35 +11,30 @@ import net.neoforged.neoforge.internal.KarmaBetaConfig;
  */
 public final class KarmaExperimentalSettingsScreen extends Screen {
     private final Screen parent;
-    private final boolean initialBeta;
-    private final boolean initialCustomJava;
-    private final boolean initialVulkan;
-    private final boolean initialFerrite;
     private boolean beta;
     private boolean customJava;
-    private boolean vulkan;
     private boolean ferrite;
-    private String zinkBadge;
-    private String cachedStatusLine = "";
+    private boolean nvidium;
+    private String cachedStatusLine1 = "";
+    private String cachedStatusLine2 = "";
+    private boolean noticeResetConfirmed = false;
     private long lastStatusUpdateMs = 0L;
 
     public KarmaExperimentalSettingsScreen(Screen parent) {
         super(Component.literal("Karma — Экспериментальные настройки"));
         this.parent = parent;
-        this.initialBeta = KarmaBetaConfig.isBetaEnabled();
-        this.initialCustomJava = KarmaBetaConfig.isCustomJavaEnabled();
-        this.initialVulkan = KarmaBetaConfig.isVulkanEnabled();
-        this.initialFerrite = KarmaBetaConfig.isFerriteModeEnabled();
-        this.beta = this.initialBeta;
-        this.customJava = this.initialCustomJava;
-        this.vulkan = this.initialVulkan;
-        this.ferrite = this.initialFerrite;
+        this.beta = KarmaBetaConfig.isBetaEnabled();
+        this.customJava = KarmaBetaConfig.isCustomJavaEnabled();
+        this.ferrite = KarmaBetaConfig.isFerriteModeEnabled();
+        this.nvidium = KarmaBetaConfig.isNvidiumEnabled();
     }
 
     @Override
     protected void init() {
         int cx = this.width / 2;
-        int cy = this.height / 2;
+        int top = Math.max(8, (this.height - 182) / 2);
+        int y0 = top + 40;
+        int step = 22;
 
         addRenderableWidget(Button.builder(
                         Component.literal("Бета-функции (хотсвап модов): " + (beta ? "§aВКЛ" : "§cВЫКЛ")),
@@ -48,7 +43,7 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
                             KarmaBetaConfig.setBetaEnabled(beta);
                             rebuildWidgets();
                         })
-                .bounds(cx - 140, cy - 42, 280, 20).build());
+                .bounds(cx - 140, y0, 280, 20).build());
 
         addRenderableWidget(Button.builder(
                         Component.literal("Кастомная Java / Rust-рантайм: " + (customJava ? "§aВКЛ" : "§cВЫКЛ")),
@@ -57,67 +52,57 @@ public final class KarmaExperimentalSettingsScreen extends Screen {
                             KarmaBetaConfig.setCustomJavaEnabled(customJava);
                             rebuildWidgets();
                         })
-                .bounds(cx - 140, cy - 18, 280, 20).build());
-
-        if (zinkBadge == null) {
-            if (!net.neoforged.neoforge.internal.KarmaVulkanBackend.isSystemVulkanAvailable()) {
-                zinkBadge = " §8[нет Vulkan]";
-            } else if (this.minecraft != null && this.minecraft.gameDirectory != null
-                    && net.neoforged.neoforge.internal.KarmaVulkanBackend.isZinkRuntimeInstalled(this.minecraft.gameDirectory.toPath())) {
-                zinkBadge = " §7[Zink готов]";
-            } else {
-                zinkBadge = " §e[нет DLL]";
-            }
-        }
+                .bounds(cx - 140, y0 + step, 280, 20).build());
 
         addRenderableWidget(Button.builder(
-                        Component.literal("Vulkan (Zink): " + (vulkan ? "§aВКЛ" : "§cВЫКЛ") + zinkBadge),
-                        b -> {
-                            vulkan = !vulkan;
-                            KarmaBetaConfig.setVulkanEnabled(vulkan);
-                            rebuildWidgets();
-                        })
-                .bounds(cx - 140, cy + 6, 280, 20).build());
-
-        addRenderableWidget(Button.builder(
-                        Component.literal("Ferrite-режим памяти (встроенный): " + (ferrite ? "§aВКЛ" : "§cВЫКЛ")),
+                        Component.literal("Ferrite-режим памяти: " + (ferrite ? "§aВКЛ" : "§cВЫКЛ")),
                         b -> {
                             ferrite = !ferrite;
                             KarmaBetaConfig.setFerriteModeEnabled(ferrite);
                             rebuildWidgets();
                         })
-                .bounds(cx - 140, cy + 30, 280, 20).build());
+                .bounds(cx - 140, y0 + step * 2, 280, 20).build());
+
+        String tierLabel = net.neoforged.neoforge.client.render.KarmaRenderCapabilities.activeTier().name().replace("TIER_", "T");
+        addRenderableWidget(Button.builder(
+                        Component.literal("Nvidium-стиль (авто-tier): " + (nvidium ? "§aВКЛ" : "§cВЫКЛ") + " §7[" + tierLabel + "]"),
+                        b -> {
+                            nvidium = !nvidium;
+                            KarmaBetaConfig.setNvidiumEnabled(nvidium);
+                            rebuildWidgets();
+                        })
+                .bounds(cx - 140, y0 + step * 3, 280, 20).build());
 
         addRenderableWidget(Button.builder(
-                        Component.literal("Снова показывать предупреждение при запуске"),
-                        b -> KarmaBetaConfig.setNoticeHidden(false))
-                .bounds(cx - 140, cy + 54, 280, 20).build());
+                        Component.literal(noticeResetConfirmed ? "§aПредупреждение снова будет показано" : "Снова показывать предупреждение при запуске"),
+                        b -> {
+                            KarmaBetaConfig.setNoticeHidden(false);
+                            noticeResetConfirmed = true;
+                            rebuildWidgets();
+                        })
+                .bounds(cx - 140, y0 + step * 4, 280, 20).build());
 
         addRenderableWidget(Button.builder(Component.literal("Готово"), b -> onClose())
-                .bounds(cx - 100, cy + 82, 200, 20).build());
+                .bounds(cx - 100, y0 + step * 5 + 4, 200, 20).build());
     }
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
         int cx = this.width / 2;
-        int cy = this.height / 2;
-        g.drawCenteredString(this.font, this.title, cx, cy - 82, 0xFFFFFF);
-        if (beta != initialBeta || customJava != initialCustomJava || vulkan != initialVulkan || ferrite != initialFerrite) {
-            g.drawCenteredString(this.font, "§eТребуется перезагрузка игры для применения изменений.", cx, cy - 62, 0xFFFFFF);
-        } else if (net.neoforged.neoforge.client.KarmaClientDefaults.wasZinkInstalledThisRun()) {
-            g.drawCenteredString(this.font, "§aVulkan (Zink) установлен — перезапустите игру для активации.", cx, cy - 62, 0xFFFFFF);
-        } else {
-            long now = System.currentTimeMillis();
-            if (now - lastStatusUpdateMs > 500L) {
-                lastStatusUpdateMs = now;
-                String backend = net.neoforged.neoforge.internal.KarmaVulkanBackend.activeStatusLabel();
-                String rust = net.neoforged.neoforge.internal.KarmaRustRuntime.isLoaded() ? "§aRust" : "§7Java";
-                String mem = net.neoforged.neoforge.internal.KarmaMemoryOptimizer.statusSummary();
-                cachedStatusLine = "§7" + backend + " | " + rust + " §7| " + mem;
-            }
-            g.drawCenteredString(this.font, cachedStatusLine, cx, cy - 62, 0xCCCCCC);
+        int top = Math.max(8, (this.height - 182) / 2);
+        g.drawCenteredString(this.font, this.title, cx, top, 0xFFFFFF);
+
+        long now = System.currentTimeMillis();
+        if (now - lastStatusUpdateMs > 500L) {
+            lastStatusUpdateMs = now;
+            String terrain = net.neoforged.neoforge.client.render.KarmaRenderCapabilities.statusLabel();
+            String rust = net.neoforged.neoforge.internal.KarmaRustRuntime.isLoaded() ? "§aRust" : "§7Java";
+            cachedStatusLine1 = "§fOpenGL §7| " + terrain + " | " + rust;
+            cachedStatusLine2 = "§7" + net.neoforged.neoforge.internal.KarmaMemoryOptimizer.statusSummary();
         }
+        g.drawCenteredString(this.font, cachedStatusLine1, cx, top + 14, 0xCCCCCC);
+        g.drawCenteredString(this.font, cachedStatusLine2, cx, top + 26, 0xAAAAAA);
     }
 
     @Override

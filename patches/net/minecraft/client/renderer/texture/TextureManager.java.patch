@@ -1,0 +1,36 @@
+--- a/net/minecraft/client/renderer/texture/TextureManager.java
++++ b/net/minecraft/client/renderer/texture/TextureManager.java
+@@ -164,10 +_,32 @@
+ 
+     @Override
+     public void close() {
+-        this.byPath.forEach(this::safeClose);
++        var entries = new java.util.ArrayList<Entry<ResourceLocation, AbstractTexture>>(this.byPath.size());
++        for (var entry : this.byPath.entrySet()) {
++            entries.add(new java.util.AbstractMap.SimpleImmutableEntry<>(entry.getKey(), entry.getValue()));
++        }
+         this.byPath.clear();
+         this.tickableTextures.clear();
+         this.prefixRegister.clear();
++        for (var entry : entries) {
++            if (entry.getValue() == null) continue;
++            try {
++                this.safeClose(entry.getKey(), entry.getValue());
++            } catch (Throwable t) {
++                LOGGER.warn("Failed to close texture {}", entry.getKey(), t);
++            }
++        }
++        // Clean up any missingno texture lazily re-registered by safeClose during early shutdown.
++        if (!this.byPath.isEmpty()) {
++            for (var tex : this.byPath.values()) {
++                if (tex != null) {
++                    try {
++                        tex.releaseId();
++                    } catch (Throwable ignored) {}
++                }
++            }
++            this.byPath.clear();
++        }
+     }
+ 
+     @Override

@@ -12,8 +12,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Stores Karma experimental/beta settings (hot-swap mod manager toggle, Vulkan/Zink,
- * Rust runtime and Ferrite-mode memory optimizer).
+ * Stores Karma experimental/beta settings (hot-swap mod manager toggle,
+ * Rust runtime, Ferrite-mode memory optimizer, and Nvidium-style terrain renderer).
  * - Client: <gameDir>/config/karma-experimental.properties
  * - Server: <serverDir>/karma-experimental.properties (right next to eula.txt and server.properties)
  */
@@ -24,16 +24,16 @@ public final class KarmaBetaConfig {
     private static final String KEY_BETA = "betaFeaturesEnabled";
     private static final String KEY_HIDE_NOTICE = "hideBetaNotice";
     private static final String KEY_CUSTOM_JAVA = "customJavaEnabled";
-    private static final String KEY_VULKAN = "vulkanEnabled";
     private static final String KEY_FERRITE = "ferriteModeEnabled";
+    private static final String KEY_NVIDIUM = "nvidiumEnabled";
 
     private static volatile boolean loaded = false;
     private static volatile boolean activeIsServer = false;
     private static volatile boolean betaEnabled = false;
     private static volatile boolean hideNotice = false;
     private static volatile boolean customJavaEnabled = true;
-    private static volatile boolean vulkanEnabled = false;
     private static volatile boolean ferriteModeEnabled = true;
+    private static volatile boolean nvidiumEnabled = true;
     private static volatile Path activeFile;
 
     private KarmaBetaConfig() {}
@@ -74,17 +74,12 @@ public final class KarmaBetaConfig {
             betaEnabled = Boolean.parseBoolean(props.getProperty(KEY_BETA, "false"));
             hideNotice = Boolean.parseBoolean(props.getProperty(KEY_HIDE_NOTICE, "false"));
             customJavaEnabled = Boolean.parseBoolean(props.getProperty(KEY_CUSTOM_JAVA, "true"));
-            vulkanEnabled = Boolean.parseBoolean(props.getProperty(KEY_VULKAN, "false"));
             ferriteModeEnabled = Boolean.parseBoolean(props.getProperty(KEY_FERRITE, "true"));
+            nvidiumEnabled = Boolean.parseBoolean(props.getProperty(KEY_NVIDIUM, "true"));
             if (marker == null || !Files.exists(marker)) {
-                // One-time migration (v5): disable hot-swap (betaFeaturesEnabled) and Vulkan/Zink by default,
-                // while keeping customJavaEnabled and ferriteModeEnabled enabled by default.
                 betaEnabled = false;
                 customJavaEnabled = true;
                 ferriteModeEnabled = true;
-                if (!isServer) {
-                    vulkanEnabled = false;
-                }
                 migrated = true;
                 savedOk = save(file, isServer);
             }
@@ -94,8 +89,8 @@ public final class KarmaBetaConfig {
             betaEnabled = false;
             hideNotice = false;
             customJavaEnabled = true;
-            vulkanEnabled = false;
             ferriteModeEnabled = true;
+            nvidiumEnabled = true;
             savedOk = save(file, isServer);
         }
         loaded = true;
@@ -108,10 +103,10 @@ public final class KarmaBetaConfig {
             }
         }
         if (migrated) {
-            LOGGER.info("Migrated {} to defaults v5 (betaFeaturesEnabled=false, vulkanEnabled=false, customJavaEnabled=true, ferriteModeEnabled=true)", file.getFileName());
+            LOGGER.info("Migrated {} to defaults v5 (betaFeaturesEnabled=false, customJavaEnabled=true, ferriteModeEnabled=true)", file.getFileName());
         }
-        LOGGER.info("Loaded {} (betaFeaturesEnabled={}, hideBetaNotice={}, customJavaEnabled={}, vulkanEnabled={}, ferriteModeEnabled={})",
-                file.getFileName(), betaEnabled, hideNotice, customJavaEnabled, vulkanEnabled, ferriteModeEnabled);
+        LOGGER.info("Loaded {} (betaFeaturesEnabled={}, hideBetaNotice={}, customJavaEnabled={}, ferriteModeEnabled={}, nvidiumEnabled={})",
+                file.getFileName(), betaEnabled, hideNotice, customJavaEnabled, ferriteModeEnabled, nvidiumEnabled);
     }
 
     public static boolean isBetaEnabled() {
@@ -126,12 +121,17 @@ public final class KarmaBetaConfig {
         return customJavaEnabled;
     }
 
-    public static boolean isVulkanEnabled() {
-        return vulkanEnabled;
-    }
-
     public static boolean isFerriteModeEnabled() {
         return ferriteModeEnabled;
+    }
+
+    public static boolean isNvidiumEnabled() {
+        return nvidiumEnabled;
+    }
+
+    public static synchronized void setNvidiumEnabled(boolean enabled) {
+        nvidiumEnabled = enabled;
+        saveCurrent();
     }
 
     public static synchronized void setBetaEnabled(boolean enabled) {
@@ -141,11 +141,6 @@ public final class KarmaBetaConfig {
 
     public static synchronized void setCustomJavaEnabled(boolean enabled) {
         customJavaEnabled = enabled;
-        saveCurrent();
-    }
-
-    public static synchronized void setVulkanEnabled(boolean enabled) {
-        vulkanEnabled = enabled;
         saveCurrent();
     }
 
@@ -179,12 +174,12 @@ public final class KarmaBetaConfig {
             props.setProperty(KEY_CUSTOM_JAVA, Boolean.toString(customJavaEnabled));
             props.setProperty(KEY_FERRITE, Boolean.toString(ferriteModeEnabled));
             if (!isServer) {
-                props.setProperty(KEY_VULKAN, Boolean.toString(vulkanEnabled));
+                props.setProperty(KEY_NVIDIUM, Boolean.toString(nvidiumEnabled));
                 props.setProperty(KEY_HIDE_NOTICE, Boolean.toString(hideNotice));
             }
             String comment = isServer
                     ? "Karma NeoForge experimental settings (hot-swap mod manager). Restart required after changes."
-                    : "Karma NeoForge client experimental settings. Restart required after toggling betaFeaturesEnabled.";
+                    : "Karma NeoForge client experimental settings. Restart required after changing betaFeaturesEnabled, customJavaEnabled, or nvidiumEnabled.";
             Path parent = file.getParent();
             Path tmp = Files.createTempFile(parent != null ? parent : Path.of("."), "karma-exp-", ".tmp");
             try {

@@ -30,19 +30,21 @@
 +            this.minecraft.setScreen(new net.neoforged.neoforge.client.gui.KarmaBetaNoticeScreen(this));
 +            return;
 +        }
-+        if (!u.equals(this.karmaUpdateShown)) {
++        if (!this.minecraft.isDemo() && this.karmaUpdateButton != null && !u.equals(this.karmaUpdateShown)) {
 +            this.karmaUpdateShown = u;
 +            this.rebuildWidgets();
 +        }
      }
  
      public static CompletableFuture<Void> preloadResources(TextureManager p_96755_, Executor p_96756_) {
-@@ -114,11 +_,74 @@
+@@ -114,11 +_,76 @@
          int i = this.font.width(COPYRIGHT_TEXT);
          int j = this.width - i - 2;
          int k = 24;
 -        int l = this.height / 4 + 48;
 +        int l = Math.min(this.height / 4 + 44, Math.max(60, this.height - 144));
++        this.karmaUpdateButton = null;
++        this.karmaOverlapsResolved = false;
 +        net.neoforged.neoforge.client.KarmaUpdateChecker.start();
          if (this.minecraft.isDemo()) {
              this.createDemoMenuOptions(l, 24);
@@ -132,7 +134,7 @@
              if (this.splash != null && !this.minecraft.options.hideSplashTexts().get()) {
                  this.splash.render(p_282860_, this.width, this.font, i);
              }
-@@ -300,10 +_,56 @@
+@@ -300,10 +_,79 @@
                  s = s + I18n.get("menu.modded");
              }
  
@@ -185,8 +187,31 @@
 +                            moved = true;
 +                        }
 +                    }
-+                } while (moved && targetX + w.getWidth() < this.width);
-+                w.setX(targetX);
++                } while (moved && targetX + w.getWidth() <= this.width);
++                if (targetX + w.getWidth() <= this.width) {
++                    w.setX(targetX);
++                } else {
++                    int leftX = kLeft - w.getWidth() - 4;
++                    boolean movedLeft;
++                    do {
++                        movedLeft = false;
++                        for (GuiEventListener other : this.children()) {
++                            if (!(other instanceof AbstractWidget ow) || ow == w || ow == kb || !ow.visible) {
++                                continue;
++                            }
++                            if (leftX < ow.getX() + ow.getWidth()
++                                    && leftX + w.getWidth() > ow.getX()
++                                    && wTop < ow.getY() + ow.getHeight()
++                                    && wBottom > ow.getY()) {
++                                leftX = ow.getX() - w.getWidth() - 4;
++                                movedLeft = true;
++                            }
++                        }
++                    } while (movedLeft && leftX >= 0);
++                    if (leftX >= 0) {
++                        w.setX(leftX);
++                    }
++                }
              }
          }
      }

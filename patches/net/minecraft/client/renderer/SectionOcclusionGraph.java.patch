@@ -1,5 +1,68 @@
 --- a/net/minecraft/client/renderer/SectionOcclusionGraph.java
 +++ b/net/minecraft/client/renderer/SectionOcclusionGraph.java
+@@ -75,11 +_,58 @@
+         this.needsFullUpdate = true;
+     }
+ 
++    private float[] karmaFrustumPlanes = new float[24];
++    private float[] karmaSectionBoxes = new float[0];
++    private byte[] karmaSectionVisible = new byte[0];
++    private SectionRenderDispatcher.RenderSection[] karmaSectionRefs = new SectionRenderDispatcher.RenderSection[0];
++
+     public void addSectionsInFrustum(Frustum p_294180_, List<SectionRenderDispatcher.RenderSection> p_296160_) {
+-        for (SectionOcclusionGraph.Node sectionocclusiongraph$node : this.currentGraph.get().storage().renderSections) {
+-            if (p_294180_.isVisible(sectionocclusiongraph$node.section.getBoundingBox())) {
+-                p_296160_.add(sectionocclusiongraph$node.section);
+-            }
++        var nodes = this.currentGraph.get().storage().renderSections;
++        if (!net.neoforged.neoforge.client.render.KarmaTerrainBackend.isActive() || nodes.size() < 256) {
++            for (SectionOcclusionGraph.Node sectionocclusiongraph$node : nodes) {
++                if (p_294180_.isVisible(sectionocclusiongraph$node.section.getBoundingBox())) {
++                    p_296160_.add(sectionocclusiongraph$node.section);
++                }
++            }
++            return;
++        }
++        int total = nodes.size();
++        if (this.karmaSectionBoxes.length < total * 6) {
++            int cap = Math.max(total, 512);
++            this.karmaSectionBoxes = new float[cap * 6];
++            this.karmaSectionVisible = new byte[cap];
++            this.karmaSectionRefs = new SectionRenderDispatcher.RenderSection[cap];
++        }
++        p_294180_.extractPlanes(this.karmaFrustumPlanes);
++        net.neoforged.neoforge.client.render.KarmaTerrainBackend.normalizeFrustumPlanes(this.karmaFrustumPlanes);
++        double camX = p_294180_.getCamX();
++        double camY = p_294180_.getCamY();
++        double camZ = p_294180_.getCamZ();
++        int idx = 0;
++        for (SectionOcclusionGraph.Node node : nodes) {
++            SectionRenderDispatcher.RenderSection sec = node.section;
++            net.minecraft.world.phys.AABB bb = sec.getBoundingBox();
++            if (bb.isInfinite()) {
++                p_296160_.add(sec);
++                continue;
++            }
++            int bi = idx * 6;
++            this.karmaSectionBoxes[bi] = (float) (bb.minX - camX);
++            this.karmaSectionBoxes[bi + 1] = (float) (bb.minY - camY);
++            this.karmaSectionBoxes[bi + 2] = (float) (bb.minZ - camZ);
++            this.karmaSectionBoxes[bi + 3] = (float) (bb.maxX - camX);
++            this.karmaSectionBoxes[bi + 4] = (float) (bb.maxY - camY);
++            this.karmaSectionBoxes[bi + 5] = (float) (bb.maxZ - camZ);
++            this.karmaSectionRefs[idx] = sec;
++            idx++;
++        }
++        net.neoforged.neoforge.client.render.KarmaTerrainBackend.cullSectionBoxes(
++                this.karmaFrustumPlanes, this.karmaSectionBoxes, this.karmaSectionVisible, idx);
++        for (int i = 0; i < idx; i++) {
++            if (this.karmaSectionVisible[i] != 0) {
++                p_296160_.add(this.karmaSectionRefs[i]);
++            }
++            this.karmaSectionRefs[i] = null;
+         }
+     }
+ 
 @@ -244,6 +_,7 @@
          int i = 16;
          BlockPos blockpos = new BlockPos(Mth.floor(p_294343_.x / 16.0) * 16, Mth.floor(p_294343_.y / 16.0) * 16, Mth.floor(p_294343_.z / 16.0) * 16);

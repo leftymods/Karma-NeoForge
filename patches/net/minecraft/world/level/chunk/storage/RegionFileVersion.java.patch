@@ -8,8 +8,8 @@
 +        new RegionFileVersion(
 +            5,
 +            "zstd",
-+            in -> new FastBufferedInputStream(new com.github.luben.zstd.ZstdInputStream(in)),
-+            out -> new BufferedOutputStream(new com.github.luben.zstd.ZstdOutputStream(out, 3))
++            in -> new FastBufferedInputStream(new com.github.luben.zstd.ZstdInputStream(in, com.github.luben.zstd.RecyclingBufferPool.INSTANCE)),
++            out -> new BufferedOutputStream(new com.github.luben.zstd.ZstdOutputStream(out, com.github.luben.zstd.RecyclingBufferPool.INSTANCE, 3))
 +        )
 +    );
      public static final RegionFileVersion VERSION_CUSTOM = register(new RegionFileVersion(127, null, p_323443_ -> {

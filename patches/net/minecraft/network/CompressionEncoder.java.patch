@@ -1,6 +1,6 @@
 --- a/net/minecraft/network/CompressionEncoder.java
 +++ b/net/minecraft/network/CompressionEncoder.java
-@@ -3,40 +_,107 @@
+@@ -3,40 +_,118 @@
  import io.netty.buffer.ByteBuf;
  import io.netty.channel.ChannelHandlerContext;
  import io.netty.handler.codec.MessageToByteEncoder;
@@ -73,26 +73,35 @@
 +            return;
 +        }
 +
-+        VarInt.write(p_129454_, i);
 +        if (LZ4_COMPRESSOR != null && this.useLz4(p_129452_)) {
 +            int maxCompressed = LZ4_COMPRESSOR.maxCompressedLength(i);
++            int headerStart = p_129454_.writerIndex();
++            VarInt.write(p_129454_, i);
 +            p_129454_.ensureWritable(maxCompressed);
 +            ByteBuf scratch = null;
 +            try {
 +                ByteBuffer src;
 +                if (p_129453_.nioBufferCount() == 1) {
 +                    src = p_129453_.nioBuffer();
-+                    p_129453_.skipBytes(i);
 +                } else {
 +                    scratch = p_129452_.alloc().directBuffer(i);
-+                    p_129453_.readBytes(scratch, i);
++                    p_129453_.getBytes(p_129453_.readerIndex(), scratch, i);
 +                    src = scratch.internalNioBuffer(0, i);
 +                }
 +                int writerIndex = p_129454_.writerIndex();
 +                ByteBuffer dst = p_129454_.internalNioBuffer(writerIndex, maxCompressed);
 +                int dstStart = dst.position();
 +                LZ4_COMPRESSOR.compress(src, dst);
-+                p_129454_.writerIndex(writerIndex + (dst.position() - dstStart));
++                int compressedLen = dst.position() - dstStart;
++                if (compressedLen + (writerIndex - headerStart) >= 1 + i) {
++                    // Incompressible payload: emit raw uncompressed frame instead of expanding.
++                    p_129454_.writerIndex(headerStart);
++                    VarInt.write(p_129454_, 0);
++                    p_129454_.writeBytes(p_129453_);
++                } else {
++                    p_129453_.skipBytes(i);
++                    p_129454_.writerIndex(writerIndex + compressedLen);
++                }
 +            } finally {
 +                if (scratch != null) {
 +                    scratch.release();
@@ -100,6 +109,8 @@
              }
 +            return;
 +        }
++
++        VarInt.write(p_129454_, i);
 +
 +        if (p_129453_.nioBufferCount() == 1) {
 +            ByteBuffer inBuf = p_129453_.nioBuffer();

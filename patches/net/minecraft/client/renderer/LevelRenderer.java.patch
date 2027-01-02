@@ -39,6 +39,14 @@
          }
      }
  
+@@ -699,6 +_,7 @@
+     }
+ 
+     public void allChanged() {
++        net.neoforged.neoforge.client.render.KarmaRenderCapabilities.recheckConflictingMods();
+         if (this.level != null) {
+             this.graphicsChanged();
+             this.level.clearTintCaches();
 @@ -942,9 +_,11 @@
          RenderSystem.clear(16640, Minecraft.ON_OSX);
          float f1 = p_109605_.getRenderDistance();
@@ -204,7 +212,46 @@
              this.renderWorldBorder(p_109604_);
              RenderSystem.depthMask(true);
          }
-@@ -1293,6 +_,7 @@
+@@ -1266,6 +_,8 @@
+         shaderinstance.setDefaultUniforms(VertexFormat.Mode.QUADS, p_294782_, p_324517_, this.minecraft.getWindow());
+         shaderinstance.apply();
+         Uniform uniform = shaderinstance.CHUNK_OFFSET;
++        int uniformLoc = uniform != null ? uniform.getLocation() : -1;
++        boolean karmaDirectUniform = uniformLoc >= 0 && net.neoforged.neoforge.client.render.KarmaTerrainBackend.isActive();
+ 
+         while (flag1 ? objectlistiterator.hasNext() : objectlistiterator.hasPrevious()) {
+             SectionRenderDispatcher.RenderSection sectionrenderdispatcher$rendersection1 = flag1 ? objectlistiterator.next() : objectlistiterator.previous();
+@@ -1273,12 +_,15 @@
+                 VertexBuffer vertexbuffer = sectionrenderdispatcher$rendersection1.getBuffer(p_294513_);
+                 BlockPos blockpos = sectionrenderdispatcher$rendersection1.getOrigin();
+                 if (uniform != null) {
+-                    uniform.set(
+-                        (float)((double)blockpos.getX() - p_295577_),
+-                        (float)((double)blockpos.getY() - p_294761_),
+-                        (float)((double)blockpos.getZ() - p_294297_)
+-                    );
+-                    uniform.upload();
++                    float ox = (float)((double)blockpos.getX() - p_295577_);
++                    float oy = (float)((double)blockpos.getY() - p_294761_);
++                    float oz = (float)((double)blockpos.getZ() - p_294297_);
++                    if (karmaDirectUniform) {
++                        org.lwjgl.opengl.GL20.glUniform3f(uniformLoc, ox, oy, oz);
++                    } else {
++                        uniform.set(ox, oy, oz);
++                        uniform.upload();
++                    }
+                 }
+ 
+                 vertexbuffer.bind();
+@@ -1288,11 +_,15 @@
+ 
+         if (uniform != null) {
+             uniform.set(0.0F, 0.0F, 0.0F);
++            if (karmaDirectUniform) {
++                org.lwjgl.opengl.GL20.glUniform3f(uniformLoc, 0.0F, 0.0F, 0.0F);
++            }
+         }
+ 
          shaderinstance.clear();
          VertexBuffer.unbind();
          this.minecraft.getProfiler().pop();

@@ -34,7 +34,7 @@
  
      public Connection(PacketFlow p_129482_) {
          this.receiving = p_129482_;
-@@ -116,15 +_,22 @@
+@@ -116,15 +_,28 @@
      public void channelActive(ChannelHandlerContext p_129525_) throws Exception {
          super.channelActive(p_129525_);
          this.channel = p_129525_.channel();
@@ -53,6 +53,12 @@
  
      @Override
      public void channelInactive(ChannelHandlerContext p_129527_) {
++        if (this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel qsc) {
++            net.neoforged.neoforge.network.quic.KarmaQuicTransport.closeBulkStream(qsc);
++            if (this.receiving == PacketFlow.CLIENTBOUND) {
++                net.neoforged.neoforge.network.quic.KarmaQuicTransport.setBulkFrameReceiver(qsc, null);
++            }
++        }
          this.disconnect(Component.translatable("disconnect.endOfStream"));
 +        net.neoforged.neoforge.network.connection.ConnectionUtils.removeConnection(p_129527_);
      }
@@ -97,19 +103,19 @@
              }
  
              boolean flag = p_319974_.id() == ConnectionProtocol.LOGIN;
-+            if (p_319974_.id() != ConnectionProtocol.PLAY && this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel qscOut) {
-+                net.neoforged.neoforge.network.quic.KarmaQuicTransport.closeBulkStream(qscOut);
-+            }
              syncAfterConfigurationChange(
 -                this.channel.writeAndFlush(unconfiguredpipelinehandler$outboundconfigurationtask.andThen(p_319527_ -> this.sendLoginDisconnect = flag))
 +                this.channel.writeAndFlush(unconfiguredpipelinehandler$outboundconfigurationtask.andThen(p_319527_ -> {
 +                    this.outboundProtocol = p_319974_;
 +                    this.sendLoginDisconnect = flag;
++                    if (p_319974_.id() != ConnectionProtocol.PLAY && this.channel instanceof io.netty.incubator.codec.quic.QuicStreamChannel qscOut) {
++                        net.neoforged.neoforge.network.quic.KarmaQuicTransport.closeBulkStream(qscOut);
++                    }
 +                }))
              );
          }
      }
-@@ -343,7 +_,87 @@
+@@ -343,7 +_,90 @@
          }
      }
  
@@ -120,7 +126,10 @@
 +        Packet<?> packet,
 +        boolean flush
 +    ) {
-+        io.netty.buffer.ByteBuf raw = qsc.alloc().directBuffer(4096);
++        if (!net.neoforged.neoforge.network.quic.KarmaQuicTransport.canSendBulkFrame(qsc)) {
++            return false;
++        }
++        io.netty.buffer.ByteBuf raw = qsc.alloc().directBuffer(16384);
 +        try {
 +            ((net.minecraft.network.codec.StreamCodec<io.netty.buffer.ByteBuf, Packet<?>>)outProto.codec()).encode(raw, packet);
 +            return net.neoforged.neoforge.network.quic.KarmaQuicTransport.trySendBulkFrame(qsc, raw, flush);
