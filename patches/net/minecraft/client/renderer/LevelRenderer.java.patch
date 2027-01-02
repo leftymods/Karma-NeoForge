@@ -29,7 +29,12 @@
          float f = this.minecraft.level.getRainLevel(1.0F) / (Minecraft.useFancyGraphics() ? 1.0F : 2.0F);
          if (!(f <= 0.0F)) {
              RandomSource randomsource = RandomSource.create((long)this.ticks * 312987231L);
-@@ -687,6 +_,9 @@
+@@ -683,10 +_,14 @@
+                 this.sectionRenderDispatcher.dispose();
+             }
+ 
++            net.neoforged.neoforge.client.render.KarmaRegionArena.clear();
+             this.sectionRenderDispatcher = null;
              this.globalBlockEntities.clear();
              this.sectionOcclusionGraph.waitAndReset(null);
              this.visibleSections.clear();
@@ -39,11 +44,12 @@
          }
      }
  
-@@ -699,6 +_,7 @@
+@@ -699,6 +_,8 @@
      }
  
      public void allChanged() {
 +        net.neoforged.neoforge.client.render.KarmaRenderCapabilities.recheckConflictingMods();
++        net.neoforged.neoforge.client.render.KarmaRegionArena.clear();
          if (this.level != null) {
              this.graphicsChanged();
              this.level.clearTintCaches();
@@ -212,16 +218,21 @@
              this.renderWorldBorder(p_109604_);
              RenderSystem.depthMask(true);
          }
-@@ -1266,6 +_,8 @@
+@@ -1266,19 +_,27 @@
          shaderinstance.setDefaultUniforms(VertexFormat.Mode.QUADS, p_294782_, p_324517_, this.minecraft.getWindow());
          shaderinstance.apply();
          Uniform uniform = shaderinstance.CHUNK_OFFSET;
+-
+-        while (flag1 ? objectlistiterator.hasNext() : objectlistiterator.hasPrevious()) {
 +        int uniformLoc = uniform != null ? uniform.getLocation() : -1;
 +        boolean karmaDirectUniform = uniformLoc >= 0 && net.neoforged.neoforge.client.render.KarmaTerrainBackend.isActive();
- 
-         while (flag1 ? objectlistiterator.hasNext() : objectlistiterator.hasPrevious()) {
++
++        boolean karmaArenaRendered = net.neoforged.neoforge.client.render.KarmaRegionArena.renderLayer(
++                p_294513_, this.visibleSections, p_295577_, p_294761_, p_294297_, uniformLoc, uniform);
++
++        while (!karmaArenaRendered && (flag1 ? objectlistiterator.hasNext() : objectlistiterator.hasPrevious())) {
              SectionRenderDispatcher.RenderSection sectionrenderdispatcher$rendersection1 = flag1 ? objectlistiterator.next() : objectlistiterator.previous();
-@@ -1273,12 +_,15 @@
+             if (!sectionrenderdispatcher$rendersection1.getCompiled().isEmpty(p_294513_)) {
                  VertexBuffer vertexbuffer = sectionrenderdispatcher$rendersection1.getBuffer(p_294513_);
                  BlockPos blockpos = sectionrenderdispatcher$rendersection1.getOrigin();
                  if (uniform != null) {

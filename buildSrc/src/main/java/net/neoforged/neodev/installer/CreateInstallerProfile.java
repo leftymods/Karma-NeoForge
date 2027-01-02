@@ -161,7 +161,7 @@ public abstract class CreateInstallerProfile extends DefaultTask {
             }
         }
         var libraries = new ArrayList<>(
-                LibraryCollector.resolveLibraries(getRepositoryURLs().get(), libraryFilesToResolve.values()));
+                LibraryCollector.resolveLibraries(getRepositoryURLs().get(), libraryFilesToResolve.values(), getNeoForgeVersion().get()));
 
         var universalJar = getUniversalJar().getAsFile().get().toPath();
         libraries.add(new Library(

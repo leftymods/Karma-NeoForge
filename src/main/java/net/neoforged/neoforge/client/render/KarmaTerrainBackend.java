@@ -37,7 +37,7 @@ public final class KarmaTerrainBackend {
     }
 
     public static boolean isActive() {
-        return !fallbackTriggered && KarmaBetaConfig.isNvidiumEnabled() && KarmaRenderCapabilities.isEnabled();
+        return !fallbackTriggered && KarmaRenderCapabilities.wasEnabledAtBoot() && KarmaRenderCapabilities.isEnabled();
     }
 
     /**
@@ -206,6 +206,13 @@ public final class KarmaTerrainBackend {
         if (!fallbackTriggered) {
             fallbackTriggered = true;
             LOGGER.warn("KarmaTerrain: {} ({}), falling back to standard renderer for this session", reason, t.toString());
+            try {
+                KarmaRegionArena.dispose();
+                net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+                if (mc != null && mc.levelRenderer != null) {
+                    mc.levelRenderer.allChanged();
+                }
+            } catch (Throwable ignored) {}
         }
         dispose();
     }

@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.util.*;
+import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -238,24 +239,12 @@ public final class KarmaInstaller {
             copy(jar.getInputStream(jar.getJarEntry(entry)), universal);
             files.add(local(installer, version, "installer"));
             files.add(local(universal, version, "universal"));
-            String edRel = "net/neoforged/fancymodloader/earlydisplay/4.0.45-karma/earlydisplay-4.0.45-karma.jar";
-            if (jar.getJarEntry("maven/" + edRel) != null) {
-                Path edTarget = instance.resolve("custom-libraries").resolve(edRel);
-                Files.createDirectories(edTarget.getParent());
-                copy(jar.getInputStream(jar.getJarEntry("maven/" + edRel)), edTarget);
-                JsonObject edLib = local(edTarget, "4.0.45-karma", "earlydisplay");
-                edLib.addProperty("name", "net.neoforged.fancymodloader:earlydisplay:4.0.45-karma");
-                edLib.getAsJsonObject("downloads").getAsJsonObject("artifact").addProperty("path", edRel);
-                // Replace the placeholder earlydisplay entry in mavenFiles with the local file:// URI
-                JsonArray replaced = new JsonArray();
-                for (JsonElement fe : files) {
-                    if (!"net.neoforged.fancymodloader:earlydisplay:4.0.45-karma".equals(value(fe.getAsJsonObject(), "name"))) {
-                        replaced.add(fe);
-                    }
-                }
-                replaced.add(edLib);
-                files = replaced;
-            }
+            files = extractBundledJar(jar, instance, files,
+                    "net/neoforged/fancymodloader/earlydisplay/4.0.45-karma/earlydisplay-4.0.45-karma.jar",
+                    "net.neoforged.fancymodloader:earlydisplay:4.0.45-karma", "4.0.45-karma", "earlydisplay");
+            files = extractBundledJar(jar, instance, files,
+                    "cpw/mods/modlauncher/11.0.5-karma/modlauncher-11.0.5-karma.jar",
+                    "cpw.mods:modlauncher:11.0.5-karma", "11.0.5-karma", "modlauncher");
         }
         patch.add("mavenFiles", files);
         Files.createDirectories(patchFile.getParent());
@@ -374,12 +363,35 @@ public final class KarmaInstaller {
         }
     }
 
+    private static JsonArray extractBundledJar(JarFile jar, Path instance, JsonArray files, String relPath, String coord, String ver, String classifier) throws Exception {
+        JarEntry je = jar.getJarEntry("maven/" + relPath);
+        if (je == null) return files;
+        Path target = instance.resolve("custom-libraries").resolve(relPath);
+        Files.createDirectories(target.getParent());
+        copy(jar.getInputStream(je), target);
+        JsonObject lib = local(target, ver, classifier);
+        lib.addProperty("name", coord);
+        lib.getAsJsonObject("downloads").getAsJsonObject("artifact").addProperty("path", relPath);
+        JsonArray replaced = new JsonArray();
+        for (JsonElement fe : files) {
+            if (!coord.equals(value(fe.getAsJsonObject(), "name"))) {
+                replaced.add(fe);
+            }
+        }
+        replaced.add(lib);
+        return replaced;
+    }
+
     private static void copy(InputStream source, Path target) throws IOException {
         try (InputStream in = source) {
             Path tmp = Files.createTempFile(target.getParent(), "karma-", ".tmp");
             try {
                 Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
-                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                try {
+                    Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                    Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                }
             } finally { Files.deleteIfExists(tmp); }
         }
     }

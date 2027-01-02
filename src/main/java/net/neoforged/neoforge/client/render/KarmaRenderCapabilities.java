@@ -234,10 +234,10 @@ public final class KarmaRenderCapabilities {
             return "§eYield (" + blockingMod + ")";
         }
         return switch (tier) {
-            case TIER_3_MESH -> "§aBatch Cull (NV Mesh ready)";
-            case TIER_2_AZDO -> "§bBatch Cull (GL 4.5 ready)";
-            case TIER_1_MDI -> "§bBatch Cull (GL 4.3 ready)";
-            case TIER_0_LEGACY -> "§fBatch Cull (GL 3.2)";
+            case TIER_3_MESH -> "§aArena+MDI (NV Mesh ready)";
+            case TIER_2_AZDO -> "§bArena+MDI+AZDO (GL 4.5)";
+            case TIER_1_MDI -> "§bArena+MDI (GL 4.3)";
+            case TIER_0_LEGACY -> "§fArena+BaseVertex (GL 3.2)";
             default -> "§7" + tier.displayName;
         };
     }

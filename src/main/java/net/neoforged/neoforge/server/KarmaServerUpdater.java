@@ -33,7 +33,7 @@ public final class KarmaServerUpdater {
     private static final String DEFAULT_URL = "https://api.github.com/repos/leftymods/Karma-NeoForge/releases/latest";
     private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
-            .followRedirects(HttpClient.Redirect.NORMAL)
+            .followRedirects(HttpClient.Redirect.NEVER)
             .build();
     private static volatile boolean started;
 
@@ -49,7 +49,7 @@ public final class KarmaServerUpdater {
         try {
             Path previous = root.resolve("karma-updates/previous-version");
             if (!Files.isRegularFile(previous)) return;
-            String old = Files.readString(previous);
+            String old = Files.readString(previous).trim();
             KarmaDownload.validateVersion(old);
             net.neoforged.neoforge.internal.KarmaTrial.watch(root, normalize(currentVersion()), launchFiles(root, old));
         } catch (Exception e) {
@@ -109,21 +109,35 @@ public final class KarmaServerUpdater {
             Path updates = serverDir.resolve("karma-updates");
             Files.createDirectories(updates);
             Path failed = updates.resolve("trial/failed");
-            if (Files.exists(failed) && latest.equals(Files.readString(failed))) return;
-            if (Files.exists(updates.resolve("trial/pending"))) return;
+            if (Files.exists(failed) && latest.equals(Files.readString(failed).trim())) return;
+            if (Files.exists(updates.resolve("trial/pending"))) {
+                LOGGER.warn("Karma server update {} skipped: trial already pending ({}).", tag, Files.readString(updates.resolve("trial/pending")).trim());
+                return;
+            }
 
+            java.util.Map<String, KarmaDownload.ManifestAsset> manifest =
+                    KarmaDownload.verifyReleaseManifestIfConfigured(client, json, updates, new java.util.concurrent.atomic.AtomicBoolean(false));
             Path stagedInstaller = updates.resolve(installer.name);
-            KarmaDownload.fetch(client, json, installer.url, stagedInstaller, latest, currentDir.resolve("neoforge-" + current + "-installer.jar"), current, (phase, label, fraction) -> {});
+            KarmaDownload.fetch(client, json, installer.url, stagedInstaller, latest, currentDir.resolve("neoforge-" + current + "-installer.jar"), current,
+                    (phase, label, fraction) -> {}, new java.util.concurrent.atomic.AtomicBoolean(false), manifest);
             Path stagedUniversal = null;
             if (universal != null) {
                 stagedUniversal = updates.resolve(universal.name);
-                KarmaDownload.fetch(client, json, universal.url, stagedUniversal, latest, currentDir.resolve("neoforge-" + current + "-universal.jar"), current, (phase, label, fraction) -> {});
+                KarmaDownload.fetch(client, json, universal.url, stagedUniversal, latest, currentDir.resolve("neoforge-" + current + "-universal.jar"), current,
+                        (phase, label, fraction) -> {}, new java.util.concurrent.atomic.AtomicBoolean(false), manifest);
             }
 
             Path newDir = serverDir.resolve("libraries").resolve("net").resolve("neoforged").resolve("neoforge").resolve(latest);
             Files.createDirectories(newDir);
             if (stagedUniversal != null) {
-                Files.copy(stagedUniversal, newDir.resolve("neoforge-" + latest + "-universal.jar"), StandardCopyOption.REPLACE_EXISTING);
+                Path uniTmp = newDir.resolve("neoforge-" + latest + "-universal.jar.karma.tmp");
+                Files.copy(stagedUniversal, uniTmp, StandardCopyOption.REPLACE_EXISTING);
+                KarmaDownload.moveReplace(uniTmp, newDir.resolve("neoforge-" + latest + "-universal.jar"));
+            }
+            java.util.Map<Path, Path> stagedLibs = KarmaDownload.stageBundledKarmaJars(
+                    stagedInstaller, updates.resolve("staged-libs"), java.util.List.of(serverDir.resolve("libraries")));
+            if (!stagedLibs.isEmpty()) {
+                LOGGER.info("Karma server update {} staged {} bundled karma-maven jar(s).", tag, stagedLibs.size());
             }
 
             Files.writeString(updates.resolve("previous-version"), current);
@@ -136,10 +150,14 @@ public final class KarmaServerUpdater {
             }
             Path installedServerJar = newDir.resolve("neoforge-" + latest + "-server.jar");
             if (!ok || !Files.isRegularFile(installedServerJar)) {
-                net.neoforged.neoforge.internal.KarmaTrial.confirm(serverDir, latest);
+                net.neoforged.neoforge.internal.KarmaTrial.rollback(serverDir, latest, launchFiles(serverDir, current));
                 Files.deleteIfExists(updates.resolve("previous-version"));
-                LOGGER.warn("Karma update {} install failed (exit/log: {}). Staged files kept in {}", tag, installLog, updates);
+                for (Path src : stagedLibs.keySet()) Files.deleteIfExists(src);
+                LOGGER.warn("Karma update {} install failed (exit/log: {}). Rolled back launch files; staged jars kept in {}", tag, installLog, updates);
                 return;
+            }
+            if (!stagedLibs.isEmpty()) {
+                applyStagedLibsOnServer(serverDir, updates, stagedLibs);
             }
 
             Files.deleteIfExists(stagedInstaller);
@@ -159,6 +177,53 @@ public final class KarmaServerUpdater {
             LOGGER.info("Karma update {} installed into {} (current {}). Restart the server to apply.", tag, newDir, current);
         } catch (Exception e) {
             LOGGER.warn("Karma server update check skipped: {}", e.toString());
+        }
+    }
+
+    private static void applyStagedLibsOnServer(Path serverDir, Path updates, java.util.Map<Path, Path> stagedLibs) {
+        boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        try {
+            if (!windows) {
+                // POSIX atomic rename leaves open jar inodes intact on the running JVM.
+                for (var entry : stagedLibs.entrySet()) {
+                    Path dst = entry.getValue();
+                    if (dst.getParent() != null) Files.createDirectories(dst.getParent());
+                    Path tmp = dst.resolveSibling(dst.getFileName().toString() + ".karma.tmp");
+                    Files.copy(entry.getKey(), tmp, StandardCopyOption.REPLACE_EXISTING);
+                    KarmaDownload.moveReplace(tmp, dst);
+                    Files.deleteIfExists(entry.getKey());
+                }
+                return;
+            }
+            Path ps1 = updates.resolve("apply-karma-server-libs.ps1");
+            Path log = updates.resolve("apply-libs.log");
+            StringBuilder sb = new StringBuilder();
+            sb.append("$ErrorActionPreference='Stop'\n");
+            sb.append("$pidToWait=").append(ProcessHandle.current().pid()).append("\n");
+            sb.append("$log='").append(log.toAbsolutePath().toString().replace("'", "''")).append("'\n");
+            sb.append("try {\n");
+            sb.append("  Wait-Process -Id $pidToWait -ErrorAction SilentlyContinue\n");
+            sb.append("  Start-Sleep -Milliseconds 600\n");
+            for (var entry : stagedLibs.entrySet()) {
+                String s = entry.getKey().toAbsolutePath().toString().replace("'", "''");
+                String d = entry.getValue().toAbsolutePath().toString().replace("'", "''");
+                sb.append("  $dst='").append(d).append("'\n");
+                sb.append("  $dir=Split-Path -Parent $dst; if(-not (Test-Path -LiteralPath $dir)){ New-Item -ItemType Directory -Path $dir -Force | Out-Null }\n");
+                sb.append("  $tmp=$dst+'.karma.tmp'; Copy-Item -LiteralPath '").append(s).append("' -Destination $tmp -Force\n");
+                sb.append("  if(Test-Path -LiteralPath $dst){ [System.IO.File]::Replace($tmp, $dst, $null, $true) } else { [System.IO.File]::Move($tmp, $dst) }\n");
+                sb.append("  Remove-Item -LiteralPath '").append(s).append("' -Force -ErrorAction SilentlyContinue\n");
+            }
+            sb.append("  Add-Content -LiteralPath $log -Encoding UTF8 -Value ('OK ' + (Get-Date -Format o))\n");
+            sb.append("} catch { Add-Content -LiteralPath $log -Encoding UTF8 -Value ('ERROR ' + $_.Exception.Message); exit 1 }\n");
+            Files.writeString(ps1, "\uFEFF" + sb.toString(), java.nio.charset.StandardCharsets.UTF_8);
+            new ProcessBuilder("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command",
+                    "Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File','\"" + ps1.toAbsolutePath().toString().replace("'", "''") + "\"')")
+                    .directory(serverDir.toFile())
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+        } catch (Exception e) {
+            LOGGER.warn("Failed to schedule staged karma-maven jar swap: {}", e.toString());
         }
     }
 
@@ -182,9 +247,7 @@ public final class KarmaServerUpdater {
     }
 
     private static boolean isAllowedDownloadUrl(String url) {
-        return url != null
-                && (url.startsWith("https://github.com/")
-                || url.startsWith("https://objects.githubusercontent.com/"));
+        return KarmaDownload.isAllowedDownloadUrl(url);
     }
 
     @Nullable

@@ -31,8 +31,8 @@ import java.util.function.Function;
  * For each file in a collection, finds the repository that the file came from.
  */
 class LibraryCollector {
-    public static List<Library> resolveLibraries(List<URI> repositoryUrls, Collection<IdentifiedFile> libraries) throws IOException {
-        var collector = new LibraryCollector(repositoryUrls);
+    public static List<Library> resolveLibraries(List<URI> repositoryUrls, Collection<IdentifiedFile> libraries, String neoForgeVersion) throws IOException {
+        var collector = new LibraryCollector(repositoryUrls, neoForgeVersion);
         for (var library : libraries) {
             collector.addLibrary(library.getFile().getAsFile().get(), library.getIdentifier().get());
         }
@@ -63,6 +63,7 @@ class LibraryCollector {
     private static final URI NEOFORGED_MAVEN = URI.create("https://maven.neoforged.net/releases");
 
     private final List<URI> repositoryUrls;
+    private final String neoForgeVersion;
 
     private final List<Future<Library>> libraries = new ArrayList<>();
 
@@ -70,8 +71,9 @@ class LibraryCollector {
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
 
-    private LibraryCollector(List<URI> repoUrl) {
+    private LibraryCollector(List<URI> repoUrl, String neoForgeVersion) {
         this.repositoryUrls = new ArrayList<>(repoUrl);
+        this.neoForgeVersion = neoForgeVersion;
 
         // Only remote repositories make sense (no maven local)
         repositoryUrls.removeIf(it -> {
@@ -102,9 +104,18 @@ class LibraryCollector {
         var sha1 = sha1Hash(file.toPath());
         var fileSize = Files.size(file.toPath());
 
-        // Local Karma-bundled earlydisplay artifact (no public Maven URL)
+        // Local Karma-bundled earlydisplay & modlauncher artifacts (pinned to immutable versioned release tag)
         if ("net.neoforged.fancymodloader:earlydisplay:4.0.45-karma".equals(name)) {
-            String url = "https://github.com/leftymods/Karma-NeoForge/releases/download/v21.1.310/earlydisplay-4.0.45-karma.jar";
+            String url = bundledReleaseUrl("earlydisplay-4.0.45-karma.jar");
+            LOGGER.info("  Bundled local artifact {} -> {}", name, url);
+            libraries.add(CompletableFuture.completedFuture(new Library(
+                    name,
+                    new LibraryDownload(new LibraryArtifact(sha1, fileSize, url, path))
+            )));
+            return;
+        }
+        if ("cpw.mods:modlauncher:11.0.5-karma".equals(name)) {
+            String url = bundledReleaseUrl("modlauncher-11.0.5-karma.jar");
             LOGGER.info("  Bundled local artifact {} -> {}", name, url);
             libraries.add(CompletableFuture.completedFuture(new Library(
                     name,
@@ -168,6 +179,14 @@ class LibraryCollector {
                     return CompletableFuture.supplyAsync(() -> null, CompletableFuture.delayedExecutor(300, java.util.concurrent.TimeUnit.MILLISECONDS))
                             .thenCompose(ignored -> sendWithRetry(request, uri, attempts - 1));
                 });
+    }
+
+    private String bundledReleaseUrl(String assetName) {
+        if (neoForgeVersion == null || neoForgeVersion.isBlank()) {
+            throw new IllegalStateException("neoForgeVersion required for bundled artifact URL: " + assetName);
+        }
+        String tag = neoForgeVersion.startsWith("v") || neoForgeVersion.startsWith("V") ? neoForgeVersion : "v" + neoForgeVersion;
+        return "https://github.com/leftymods/Karma-NeoForge/releases/download/" + tag + "/" + assetName;
     }
 
     static String sha1Hash(Path path) throws IOException {

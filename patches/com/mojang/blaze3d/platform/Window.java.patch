@@ -44,10 +44,11 @@
          LOGGER.error("########## GL ERROR ##########");
          LOGGER.error("@ {}", this.errorSection);
          LOGGER.error("{}: {}", p_85383_, s);
-@@ -225,6 +_,7 @@
+@@ -225,6 +_,8 @@
      @Override
      public void close() {
          RenderSystem.assertOnRenderThread();
++        net.neoforged.neoforge.client.render.KarmaRegionArena.dispose();
 +        net.neoforged.neoforge.client.render.KarmaTerrainBackend.dispose();
          Callbacks.glfwFreeCallbacks(this.window);
          this.defaultErrorCallback.close();

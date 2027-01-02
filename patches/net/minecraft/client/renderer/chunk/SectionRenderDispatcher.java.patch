@@ -130,7 +130,7 @@
          }
      }
  
-@@ -184,44 +_,72 @@
+@@ -184,44 +_,88 @@
      }
  
      public void schedule(SectionRenderDispatcher.RenderSection.CompileTask p_295825_) {
@@ -142,6 +142,12 @@
 -                    } else {
 -                        this.toBatchLowPriority.offer(p_295825_);
 -                    }
+-
+-                    this.toBatchCount = this.toBatchHighPriority.size() + this.toBatchLowPriority.size();
+-                    this.runTask();
+-                }
+-            });
+-        }
 +        if (this.closed) {
 +            p_295825_.cancel();
 +            return;
@@ -168,18 +174,30 @@
 +            else this.runTask();
 +        });
 +    }
- 
--                    this.toBatchCount = this.toBatchHighPriority.size() + this.toBatchLowPriority.size();
--                    this.runTask();
--                }
--            });
++
 +    private void queueUpload(Runnable upload) {
 +        this.toUpload.add(upload);
 +        // dispose() may have drained the queue while the worker was preparing this upload.
 +        // Only the thread that removes it can run the closed branch and release its data.
 +        if (this.closed && this.toUpload.remove(upload)) {
 +            upload.run();
-         }
++        }
++    }
++
++    public CompletableFuture<Void> uploadSectionLayerKarma(RenderType layer, BlockPos origin, MeshData p_350732_, VertexBuffer p_294163_) {
++        if (this.closed) {
++            p_350732_.close();
++            return CompletableFuture.completedFuture(null);
++        }
++        return CompletableFuture.runAsync(() -> {
++            if (this.closed || p_294163_.isInvalid()) {
++                p_350732_.close();
++            } else if (!net.neoforged.neoforge.client.render.KarmaRegionArena.uploadSection(layer, origin, p_350732_)) {
++                p_294163_.bind();
++                p_294163_.upload(p_350732_);
++                VertexBuffer.unbind();
++            }
++        }, this::queueUpload);
      }
  
      public CompletableFuture<Void> uploadSectionLayer(MeshData p_350732_, VertexBuffer p_294163_) {
@@ -230,6 +248,14 @@
      }
  
      public void dispose() {
+@@ -372,6 +_,7 @@
+             this.cancelTasks();
+             this.compiled.set(SectionRenderDispatcher.CompiledSection.UNCOMPILED);
+             this.dirty = true;
++            net.neoforged.neoforge.client.render.KarmaRegionArena.removeSection(this.origin);
+         }
+ 
+         public void releaseBuffers() {
 @@ -441,14 +_,15 @@
  
          public SectionRenderDispatcher.RenderSection.CompileTask createCompileTask(RenderRegionCache p_295324_) {
@@ -266,13 +292,19 @@
              }
  
              @Override
-@@ -547,12 +_,14 @@
+@@ -547,12 +_,20 @@
                      RenderChunkRegion renderchunkregion = this.region;
                      this.region = null;
                      if (renderchunkregion == null) {
 +                        // Neo: Fix MC-279596 (global block entities not being updated for empty sections)
 +                        RenderSection.this.updateGlobalBlockEntities(Set.of());
                          RenderSection.this.setCompiled(SectionRenderDispatcher.CompiledSection.EMPTY);
++                        BlockPos emptyOrigin = RenderSection.this.origin.immutable();
++                        SectionRenderDispatcher.this.queueUpload(() -> {
++                            if (!this.isCancelled.get() && emptyOrigin.equals(RenderSection.this.origin)) {
++                                net.neoforged.neoforge.client.render.KarmaRegionArena.removeSection(emptyOrigin);
++                            }
++                        });
                          return CompletableFuture.completedFuture(SectionRenderDispatcher.SectionTaskResult.SUCCESSFUL);
                      } else {
                          SectionPos sectionpos = SectionPos.of(RenderSection.this.origin);
@@ -282,3 +314,43 @@
                          RenderSection.this.updateGlobalBlockEntities(sectioncompiler$results.globalBlockEntities);
                          if (this.isCancelled.get()) {
                              sectioncompiler$results.release();
+@@ -562,12 +_,33 @@
+                             sectionrenderdispatcher$compiledsection.visibilitySet = sectioncompiler$results.visibilitySet;
+                             sectionrenderdispatcher$compiledsection.renderableBlockEntities.addAll(sectioncompiler$results.blockEntities);
+                             sectionrenderdispatcher$compiledsection.transparencyState = sectioncompiler$results.transparencyState;
+-                            List<CompletableFuture<Void>> list = new ArrayList<>(sectioncompiler$results.renderedLayers.size());
+-                            sectioncompiler$results.renderedLayers.forEach((p_349884_, p_349885_) -> {
+-                                list.add(SectionRenderDispatcher.this.uploadSectionLayer(p_349885_, RenderSection.this.getBuffer(p_349884_)));
+-                                sectionrenderdispatcher$compiledsection.hasBlocks.add(p_349884_);
+-                            });
+-                            return Util.sequenceFailFast(list).handle((p_349887_, p_349888_) -> {
++                            BlockPos secOrigin = RenderSection.this.origin.immutable();
++                            final java.util.Map<RenderType, MeshData> builtMeshes = new java.util.HashMap<>(sectioncompiler$results.renderedLayers);
++                            sectionrenderdispatcher$compiledsection.hasBlocks.addAll(builtMeshes.keySet());
++                            final java.util.Set<RenderType> builtLayers = sectionrenderdispatcher$compiledsection.hasBlocks;
++                            // Upload all layers + prune missing layers atomically in a single queued task to prevent tearing/races.
++                            CompletableFuture<Void> uploadFuture = CompletableFuture.runAsync(() -> {
++                                if (SectionRenderDispatcher.this.closed || this.isCancelled.get() || !secOrigin.equals(RenderSection.this.origin)) {
++                                    for (MeshData md : builtMeshes.values()) {
++                                        md.close();
++                                    }
++                                    return;
++                                }
++                                for (java.util.Map.Entry<RenderType, MeshData> entry : builtMeshes.entrySet()) {
++                                    RenderType layer = entry.getKey();
++                                    MeshData md = entry.getValue();
++                                    VertexBuffer vb = RenderSection.this.getBuffer(layer);
++                                    if (vb == null || vb.isInvalid()) {
++                                        md.close();
++                                    } else if (!net.neoforged.neoforge.client.render.KarmaRegionArena.uploadSection(layer, secOrigin, md)) {
++                                        vb.bind();
++                                        vb.upload(md);
++                                        VertexBuffer.unbind();
++                                    }
++                                }
++                                net.neoforged.neoforge.client.render.KarmaRegionArena.pruneMissingLayers(secOrigin, builtLayers);
++                            }, SectionRenderDispatcher.this::queueUpload);
++                            return uploadFuture.handle((p_349887_, p_349888_) -> {
+                                 if (p_349888_ != null && !(p_349888_ instanceof CancellationException) && !(p_349888_ instanceof InterruptedException)) {
+                                     Minecraft.getInstance().delayCrash(CrashReport.forThrowable(p_349888_, "Rendering section"));
+                                 }

@@ -71,7 +71,7 @@ public abstract class CreateLauncherProfile extends DefaultTask {
         var time = LocalDateTime.now().format(DateTimeFormatter.ISO_DATE_TIME);
 
         getLogger().info("Collecting libraries for Launcher Profile");
-        var libraries = LibraryCollector.resolveLibraries(getRepositoryURLs().get(), getLibraryFiles().get());
+        var libraries = LibraryCollector.resolveLibraries(getRepositoryURLs().get(), getLibraryFiles().get(), getNeoForgeVersion().get());
 
         var gameArguments = new ArrayList<>(List.of(
                 "--fml.neoForgeVersion", getNeoForgeVersion().get(),
